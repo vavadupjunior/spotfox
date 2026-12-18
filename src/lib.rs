@@ -14,6 +14,7 @@ pub mod player;
 pub mod stream;
 pub mod same_song;
 pub mod shortcuts;
+pub mod stretch;
 pub mod theme;
 
 slint::include_modules!();

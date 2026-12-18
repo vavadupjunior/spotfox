@@ -1,6 +1,6 @@
 [package]
 name = "spotfox"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "A light, themable desktop music client for Spotify (Free and Premium)"
 license = "GPL-3.0-only"
@@ -30,6 +30,8 @@ ogg = "0.8"
 lewton = "0.10"
 symphonia = { version = "0.5", default-features = false, features = ["flac"] }
 sori-mp3-enc = "0.3"
+# Playback speed with the pitch kept (time-stretching).
+signalsmith-stretch = "0.1"
 sha1 = "0.10"
 sha2 = "0.10"
 hmac = "0.12"

@@ -572,6 +572,7 @@ impl Controller {
             seq,
             cancel.clone(),
             self.tx.clone(),
+            self.speed.clone(),
         ) else {
             // Don't retry every tick; the track will start the normal (non-gapless) way.
             self.gapless_failed = Some(uri);
@@ -859,7 +860,7 @@ impl Controller {
             audio,
             gain,
             volume,
-            self.config.playback_speed,
+            self.speed.clone(),
             self.eq.clone(),
             source_seq,
             self.tx.clone(),

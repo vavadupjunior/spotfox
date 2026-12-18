@@ -409,6 +409,7 @@ fn main() -> Result<()> {
     state.set_audio_quality(config.audio_quality as i32);
     state.set_compact_rows(config.compact_rows);
     state.set_np_speed(config.playback_speed);
+    state.set_np_keep_pitch(config.keep_pitch);
     state.set_normalization(config.normalization);
     state.set_eq_enabled(config.eq_enabled);
     state.set_eq_preamp(config.eq_preamp);
@@ -560,6 +561,7 @@ fn main() -> Result<()> {
     wire!(on_filter_collection, |q| Cmd::FilterCollection(q.to_string()));
     wire!(on_set_compact_rows, |on| Cmd::SetCompactRows(on));
     wire!(on_set_speed, |v| Cmd::SetSpeed(v));
+    wire!(on_set_keep_pitch, |on| Cmd::SetKeepPitch(on));
     wire!(on_retry, || Cmd::Retry);
 
     wire!(on_set_library_filter, |f| Cmd::SetLibraryFilter(f.to_string()));

@@ -47,6 +47,8 @@ pub struct Config {
     /// Playback speed, "sped up" / "slowed" style: tempo and pitch change
     /// together (0.5 to 2.0, 1.0 = normal).
     pub playback_speed: f32,
+    /// Speed changes the tempo only, not the pitch.
+    pub keep_pitch: bool,
     /// The offer to add Start menu / desktop shortcuts was answered.
     pub shortcuts_offered: bool,
 }
@@ -72,6 +74,7 @@ impl Default for Config {
             eq_preset: "flat".into(),
             compact_rows: false,
             playback_speed: 1.0,
+            keep_pitch: false,
             shortcuts_offered: false,
         }
     }

@@ -470,6 +470,16 @@ export component Bar inherits Rectangle {
     property <float> drag-value: 0;
     property <float> shown: ta.pressed ? root.drag-value : Math.max(0, Math.min(1, root.value));
     property <bool> hot: root.enabled && (ta.has-hover || ta.pressed);
+    // The knob's center sits exactly on the value, ends included: values map
+    // onto the track minus half a knob on each side.
+    property <length> inset: knob.width / 2;
+    property <length> usable: Math.max(1px, root.width - 2 * root.inset);
+    // Where the knob was grabbed, from its center: dragging it moves it from
+    // there instead of first jumping it under the pointer.
+    property <length> grab: 0px;
+    pure function value-at(x: length) -> float {
+        return Math.max(0, Math.min(1, (x - root.grab - root.inset) / root.usable));
+    }
 
     height: 18px;
     min-width: 40px;
@@ -481,8 +491,8 @@ export component Bar inherits Rectangle {
         background: AppTheme.fill-strong;
 
         Rectangle {
-            x: root.bipolar ? parent.width * Math.min(0.5, root.shown) : 0;
-            width: root.bipolar ? parent.width * Math.abs(root.shown - 0.5) : Math.max(self.height, parent.width * root.shown);
+            x: root.bipolar ? root.inset + root.usable * Math.min(0.5, root.shown) : 0;
+            width: root.bipolar ? root.usable * Math.abs(root.shown - 0.5) : Math.max(self.height, root.inset + root.usable * root.shown);
             height: parent.height;
             border-radius: parent.border-radius;
             visible: root.enabled;
@@ -504,7 +514,7 @@ export component Bar inherits Rectangle {
         width: 12px;
         height: 12px;
         border-radius: 6px;
-        x: Math.max(0px, Math.min(root.width - self.width, root.width * root.shown - self.width / 2));
+        x: root.usable * root.shown;
         background: #ffffff;
         border-width: AppTheme.dark ? 0px : 1px;
         border-color: #00000024;
@@ -522,7 +532,10 @@ export component Bar inherits Rectangle {
         enabled: root.enabled;
         pointer-event(ev) => {
             if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                root.drag-value = Math.max(0, Math.min(1, self.mouse-x / root.width));
+                let center = root.inset + root.usable * root.shown;
+                // On the knob: it is grabbed where it is. Beside it: it jumps there.
+                root.grab = Math.abs(self.mouse-x - center) <= knob.width / 2 + 3px ? self.mouse-x - center : 0px;
+                root.drag-value = root.value-at(self.mouse-x);
                 if root.live { root.changed(root.drag-value); }
             }
             if ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left {
@@ -531,7 +544,7 @@ export component Bar inherits Rectangle {
         }
         moved => {
             if self.pressed {
-                root.drag-value = Math.max(0, Math.min(1, self.mouse-x / root.width));
+                root.drag-value = root.value-at(self.mouse-x);
                 if root.live { root.changed(root.drag-value); }
             }
         }

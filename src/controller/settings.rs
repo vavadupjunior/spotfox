@@ -3,6 +3,15 @@
 use super::*;
 
 impl Controller {
+    /// Speed and pitch mode to the audio: the stretcher reads the shared
+    /// control, the output gets its new rate.
+    pub(super) fn apply_speed(&self) {
+        self.speed.set(self.config.playback_speed, self.config.keep_pitch);
+        if let Some(h) = &self.audio_out {
+            h.set_speed(self.speed.sink_rate());
+        }
+    }
+
     pub(super) fn eq_settings(&self) -> EqSettings {
         EqSettings {
             enabled: self.config.eq_enabled,

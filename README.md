@@ -68,9 +68,9 @@ Spotfox isn't notarized by Apple yet, so macOS asks before the first launch. Ope
 
 | System | Also install |
 |---|---|
-| Windows | Visual Studio Build Tools with the **Desktop development with C++** workload |
+| Windows | Visual Studio Build Tools with the **Desktop development with C++** workload, and [LLVM](https://github.com/llvm/llvm-project/releases) (`winget install LLVM.LLVM`) |
 | macOS | The Xcode command line tools: `xcode-select --install` |
-| Linux (Debian / Ubuntu) | `sudo apt install build-essential pkg-config libssl-dev libasound2-dev libfontconfig1-dev libxkbcommon-dev` |
+| Linux (Debian / Ubuntu) | `sudo apt install build-essential pkg-config libssl-dev libasound2-dev libfontconfig1-dev libxkbcommon-dev libclang-dev` |
 
 **Build**
 
@@ -103,7 +103,7 @@ Run the tests with `cargo test --profile fast --lib`. The packages in Releases a
 | **Audio quality** | Automatic, or choose Normal (96 kbps), High (160 kbps), Very High (320 kbps, Premium) or Lossless (FLAC up to 24-bit / 44.1 kHz, Premium). |
 | **Equalizer** | 6 bands, a preamp and 20 presets (Bass booster, Rock, Spoken word and more), applied live. |
 | **Volume normalization** | Every song plays at a similar loudness. |
-| **Playback speed** | Something the official app doesn't have: play songs *sped up* or *slowed*, from 0.5× to 1.5×, with presets (Slowed, Sped Up, Nightcore). Tempo and pitch change together, like the edits on TikTok or SoundCloud. |
+| **Playback speed** | Something the official app doesn't have: play songs *sped up* or *slowed*, from 0.5× to 1.5×, with presets (Slowed, Sped Up, Nightcore). Tempo and pitch change together, like the edits on TikTok or SoundCloud, or turn on **Keep original pitch** to change the tempo alone. |
 | **Queue** | A **Now Playing / Next Up** page; add any track with **Add to Queue**. |
 | **Picks up where you left off** | Close Spotfox mid-song: next time, the same song waits paused at the same moment, with your queue, shuffle and repeat. Press **Play** and it carries on. |
 | **Spotify Connect** | Spotfox shows up as a device, with its track, state and volume. |
@@ -243,7 +243,7 @@ Yes, on Premium accounts. Pick **Lossless** under **Settings → Audio quality**
 <details>
 <summary><strong>Can I speed songs up or slow them down?</strong></summary>
 
-Yes. Click the **1×** pill in the player bar and pick a preset (Slowed 0.8×, Sped Up 1.25×, Nightcore 1.35×) or drag the slider between 0.5× and 1.5×. As in sped-up and slowed edits, the pitch follows the speed. Your choice is kept until you change it, and applies to every song, gapless transitions included.
+Yes. Click the **1×** pill in the player bar and pick a preset (Slowed 0.8×, Sped Up 1.25×, Nightcore 1.35×) or drag the slider between 0.5× and 1.5×. As in sped-up and slowed edits, the pitch follows the speed; turn on **Keep original pitch** in the same panel to change only the tempo. Your choice is kept until you change it, and applies to every song, gapless transitions included.
 </details>
 
 <details>
@@ -323,7 +323,6 @@ Close Spotfox before editing the file by hand.
 - Music only: no podcasts, audiobooks or local files.
 - No crossfade or dedicated offline mode (recently played tracks are cached, though).
 - Lyrics highlight line by line, not word by word.
-- Playback speed changes the pitch too; there is no "keep pitch" time-stretch mode.
 - Spotfox can't remote-control other Spotify Connect devices.
 
 ---

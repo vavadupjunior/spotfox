@@ -805,14 +805,73 @@ impl StreamClient {
     /// 320), 96/160/320 = Ogg cap, `LOSSLESS_KBPS` = 24/16-bit FLAC first,
     /// falling back to Ogg.
     pub async fn get_audio(&self, track_uri: &str, max_kbps: u16) -> Result<PlayableAudio> {
+        let err = match self.fetch_audio(track_uri, track_uri, max_kbps).await {
+            Ok(audio) => return Ok(audio),
+            Err(e) => e,
+        };
+        // A release Spotify won't serve here (key refused, region): its
+        // metadata lists equivalent tracks, as the official client relinks.
+        // The audio is cached under the requested URI.
+        for alt in self.alternatives(track_uri).await.unwrap_or_default() {
+            log::info!("{track_uri} isn't playable: trying its equivalent {alt}");
+            match self.fetch_audio(&alt, track_uri, max_kbps).await {
+                Ok(audio) => return Ok(audio),
+                Err(e) => log::warn!("equivalent {alt}: {e:#}"),
+            }
+        }
+        Err(err)
+    }
+
+    /// Diagnostics: whether a track would play, without downloading it.
+    /// `Ok(None)` directly, `Ok(Some(alt))` through an equivalent release.
+    pub async fn probe(&self, track_uri: &str) -> Result<Option<String>> {
+        if self.key_for(track_uri).await.is_ok() {
+            return Ok(None);
+        }
+        for alt in self.alternatives(track_uri).await.unwrap_or_default() {
+            if self.key_for(&alt).await.is_ok() {
+                return Ok(Some(alt));
+            }
+        }
+        bail!("no playable release")
+    }
+
+    async fn key_for(&self, track_uri: &str) -> Result<()> {
+        let tf = self.track_files(track_uri).await?;
+        let file = [AudioFormat::OggVorbis160, AudioFormat::OggVorbis96, AudioFormat::OggVorbis320]
+            .iter()
+            .find_map(|fmt| tf.files.iter().find(|f| f.format == *fmt))
+            .ok_or_else(|| anyhow!("no Ogg file"))?;
+        self.request_key(&file.file_id).await.map(|_| ())
+    }
+
+    /// Equivalent releases of a track (metadata v4, field 13).
+    async fn alternatives(&self, track_uri: &str) -> Result<Vec<String>> {
+        let gid = parse_track_uri(track_uri)?;
+        let raw = self
+            .sp
+            .get_protobuf(&format!("/metadata/4/track/{gid}?market=from_token"))
+            .await?;
+        let md = crate::net::pb::Msg::new(&raw);
+        Ok(md
+            .messages(13)
+            .map(|alt| alt.bytes(1))
+            .filter(|gid| gid.len() == 16)
+            .map(|gid| format!("spotify:track:{}", crate::net::codec::gid_to_base62(gid)))
+            .filter(|uri| uri != track_uri)
+            .collect())
+    }
+
+    /// One exact release; the result is cached as `cache_uri`.
+    async fn fetch_audio(&self, track_uri: &str, cache_uri: &str, max_kbps: u16) -> Result<PlayableAudio> {
         let requested_lossless = max_kbps >= LOSSLESS_KBPS;
         let ogg_cap = if requested_lossless || max_kbps == 0 {
             320
         } else {
             max_kbps
         };
-        if let Some(audio) = self.cache_load(track_uri, max_kbps) {
-            log::info!("cache hit for {track_uri} ({} bytes)", audio.ogg.len());
+        if let Some(audio) = self.cache_load(cache_uri, max_kbps) {
+            log::info!("cache hit for {cache_uri} ({} bytes)", audio.ogg.len());
             return Ok(audio);
         }
         log::info!("resolving {track_uri}");
@@ -871,7 +930,7 @@ impl StreamClient {
         // Lossless asked, an Ogg stream chosen: remember that this track has
         // no lossless version, so its cached Ogg copy can be used next time.
         if requested_lossless && container == "ogg" {
-            let _ = std::fs::write(self.no_lossless_marker(track_uri), b"");
+            let _ = std::fs::write(self.no_lossless_marker(cache_uri), b"");
         }
 
         let is_flac = container == "flac";
@@ -916,7 +975,7 @@ impl StreamClient {
             ogg: decrypted,
             normalization: tf.normalization,
         };
-        self.cache_store(track_uri, container, quality, &audio);
+        self.cache_store(cache_uri, container, quality, &audio);
         Ok(audio)
     }
 }

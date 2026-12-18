@@ -2,7 +2,7 @@ import "fonts/Inter.ttf";
 import { AppTheme, AppState, SceneClock, TrackRow, CardItem, NavEntry, ThemeInfo, LyricLine, Chrome } from "globals.slint";
 import {
     IconButton, PlayButton, Cover, Bar, LinkText, Backdrop, VCenter, SmoothScroll, Tip, EqBars, Caption,
-    MenuPanel, MenuItem, MenuSeparator, PageMessage
+    MenuPanel, MenuItem, MenuSeparator, PageMessage, Toggle
 } from "widgets.slint";
 import {
     Fade, HomePage, CollectionPage, ArtistPage, SearchPage, LibraryPage, QueuePage,
@@ -537,15 +537,16 @@ component Sidebar inherits Rectangle {
 
 // Player
 
-// Playback speed (tempo and pitch together). When not 1x the button turns
-// accent-colored and shows the value, so a changed speed isn't forgotten.
+// Playback speed, with or without the pitch. The value is always shown beside
+// the icon, accent-colored when not 1x so a changed speed isn't forgotten.
 component SpeedButton inherits Rectangle {
     property <bool> altered: Math.abs(AppState.np-speed - 1.0) > 0.001;
     property <length> panel-width: 264px;
     // Exact content height (the panel opens above the button):
     // margins 2 x 5 + 6 + 8, header 28, gap 8, slider 18, ticks 18,
-    // gap 4, divider 9, four presets 4 x 32, gap 6, note 16.
-    property <length> panel-height: 10px + 6px + 8px + 28px + 8px + 18px + 18px + 4px + 9px + 4 * 32px + 6px + 16px;
+    // gap 4, divider 9, pitch switch 32, divider 9, four presets 4 x 32,
+    // gap 6, note 16.
+    property <length> panel-height: 10px + 6px + 8px + 28px + 8px + 18px + 18px + 4px + 9px + 32px + 9px + 4 * 32px + 6px + 16px;
     property <[{label: string, speed: float}]> presets: [
         { label: "Slowed", speed: 0.8 },
         { label: "Normal", speed: 1.0 },
@@ -567,16 +568,20 @@ component SpeedButton inherits Rectangle {
 
     row := HorizontalLayout {
         spacing: 0px;
-        IconButton {
+        icon-button := IconButton {
             icon: @image-url("icons/speed.svg");
             icon-size: 18px;
             active: root.altered;
             tooltip: root.altered ? "Playback speed: " + root.fmt(AppState.np-speed) : "Playback speed";
             clicked => { panel.show(); }
         }
-        if root.altered: Text {
+        // The value, always shown, in a slot of fixed width: the button never
+        // changes size, so its panel doesn't shake or lose the pointer while
+        // the slider is dragged (Slint repositions popups on resize).
+        Text {
+            width: 36px;
             text: root.fmt(AppState.np-speed);
-            color: AppTheme.accent;
+            color: root.altered ? AppTheme.accent : AppTheme.text-3;
             font-size: 11.5px;
             font-weight: 600;
             vertical-alignment: center;
@@ -588,7 +593,7 @@ component SpeedButton inherits Rectangle {
     }
 
     panel := PopupWindow {
-        x: (root.width - root.panel-width) / 2;
+        x: (icon-button.width - root.panel-width) / 2;
         y: -root.panel-height - 12px;
         close-policy: close-on-click-outside;
         MenuPanel {
@@ -634,6 +639,29 @@ component SpeedButton inherits Rectangle {
                 }
                 Rectangle { height: 4px; }
                 MenuSeparator { }
+                HorizontalLayout {
+                    height: 32px;
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Keep original pitch";
+                        color: AppTheme.text;
+                        font-size: 13px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                    VCenter {
+                        Toggle {
+                            checked: AppState.np-keep-pitch;
+                            toggled(v) => {
+                                AppState.np-keep-pitch = v;
+                                AppState.set-keep-pitch(v);
+                            }
+                        }
+                    }
+                }
+                MenuSeparator { }
                 for p in root.presets: MenuItem {
                     text: p.label + "  ·  " + root.fmt(p.speed);
                     icon: Math.abs(AppState.np-speed - p.speed) < 0.001 ? @image-url("icons/check.svg") : @image-url("");
@@ -643,9 +671,12 @@ component SpeedButton inherits Rectangle {
                     }
                 }
                 Rectangle { height: 6px; }
+                // Fixed width (the panel's inside): the two notes differ in
+                // length and must not resize the popup, which would shift it.
                 Text {
+                    width: root.panel-width - 2 * 5px - 2 * 8px;
                     height: 16px;
-                    text: "Tempo and pitch change together.";
+                    text: AppState.np-keep-pitch ? "Only the tempo changes, not the pitch." : "Tempo and pitch change together.";
                     color: AppTheme.text-3;
                     font-size: 11px;
                     font-weight: 500;

@@ -265,6 +265,8 @@ export global AppState {
     in-out property <bool> compact-rows: false;
     // Playback speed (1 = normal): tempo and pitch together.
     in-out property <float> np-speed: 1.0;
+    // Speed changes the tempo only; the pitch stays.
+    in-out property <bool> np-keep-pitch: false;
     // The page failed to load: "offline" or "failed" ("" = all good).
     in-out property <string> page-error;
     in-out property <bool> coll-show-album: true;
@@ -424,6 +426,7 @@ export global AppState {
     callback filter-collection(string);
     callback set-compact-rows(bool);
     callback set-speed(float);
+    callback set-keep-pitch(bool);
     callback retry();
 
     callback set-library-filter(string);
@@ -570,6 +573,7 @@ export global AppState {
     filter-collection(q) => { self.coll-filter = q; }
     set-compact-rows(on) => { self.compact-rows = on; }
     set-speed(v) => { self.np-speed = v; }
+    set-keep-pitch(v) => { self.np-keep-pitch = v; }
     retry() => { self.page-error = ""; }
     reset-eq() => {
         self.eq-band-0 = 0.0;

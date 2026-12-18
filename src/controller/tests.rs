@@ -170,7 +170,7 @@ fn hammering_play_pause_keeps_the_position_honest() {
         .join("test_output.ogg");
     let audio = std::fs::read(&path).expect("test_output.ogg");
     let mut c = test_controller();
-    let handle = AudioHandle::start(audio, 1.0, 0.0, 1.0, c.eq.clone(), 1, c.tx.clone()).expect("an audio output");
+    let handle = AudioHandle::start(audio, 1.0, 0.0, crate::stretch::SpeedControl::new(1.0, false), c.eq.clone(), 1, c.tx.clone()).expect("an audio output");
     c.audio_out = Some(handle);
     c.np.playing = true;
     let wait = |ms: u64| std::thread::sleep(Duration::from_millis(ms));

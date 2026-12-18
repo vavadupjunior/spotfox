@@ -67,7 +67,7 @@ impl Source for TrackInner {
 }
 
 pub(super) struct TrackSource {
-    pub(super) inner: TrackInner,
+    pub(super) inner: crate::stretch::Stretched<TrackInner>,
     pub(super) seq: u64,
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) cmd_tx: UnboundedSender<Cmd>,
@@ -125,6 +125,7 @@ pub(super) fn build_track_source(
     seq: u64,
     cancel: Arc<AtomicBool>,
     cmd_tx: UnboundedSender<Cmd>,
+    speed: crate::stretch::SpeedControl,
 ) -> Option<(TrackSource, crate::ogg_source::Transport)> {
     let (inner, transport) = if audio.starts_with(b"fLaC") {
         let (source, transport) = match crate::flac_source::FlacSource::new(Arc::new(audio), spectrum) {
@@ -150,7 +151,7 @@ pub(super) fn build_track_source(
     };
     Some((
         TrackSource {
-            inner,
+            inner: crate::stretch::Stretched::new(inner, speed),
             seq,
             cancel,
             cmd_tx,
@@ -250,7 +251,7 @@ impl AudioHandle {
         audio: Vec<u8>,
         gain: f32,
         volume: f32,
-        speed: f32,
+        speed: crate::stretch::SpeedControl,
         eq: EqHandle,
         seq: u64,
         cmd_tx: UnboundedSender<Cmd>,
@@ -261,7 +262,8 @@ impl AudioHandle {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
         let spectrum = Arc::new(crate::ogg_source::SpectrumLevels::new());
         let cancel = Arc::new(AtomicBool::new(false));
-        let (source, transport) = build_track_source(audio, gain, eq, spectrum.clone(), seq, cancel, cmd_tx.clone())
+        let sink_rate = speed.sink_rate();
+        let (source, transport) = build_track_source(audio, gain, eq, spectrum.clone(), seq, cancel, cmd_tx.clone(), speed)
             .ok_or(StartError::BadAudio)?;
         let thread_spectrum = spectrum.clone();
 
@@ -281,7 +283,7 @@ impl AudioHandle {
                     return;
                 }
             };
-            load_sink(&sink, source, slider_gain(volume), speed);
+            load_sink(&sink, source, slider_gain(volume), sink_rate);
             let _ = ready_tx.send(true);
 
             let mut last_levels = [0.0f32; 4];
@@ -371,8 +373,9 @@ impl AudioHandle {
         let _ = self.tx.send(PpCmd::Volume(v));
     }
 
-    pub(super) fn set_speed(&self, speed: f32) {
-        let _ = self.tx.send(PpCmd::Speed(speed));
+    /// The output's playback rate (see `SpeedControl::sink_rate`).
+    pub(super) fn set_speed(&self, sink_rate: f32) {
+        let _ = self.tx.send(PpCmd::Speed(sink_rate));
     }
 
     pub(super) fn seek(&self, ms: u64) {

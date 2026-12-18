@@ -98,6 +98,102 @@ pub async fn run(query: Option<String>) -> Result<()> {
         }
         return Ok(());
     }
+    // `--net-selftest playlist:<id>[:<track id>]`: the playlist's items as
+    // stored (raw URI) and as resolved; with a track id, only the matching
+    // items, then an audio fetch for each.
+    if let Some(rest) = query.as_deref().and_then(|q| q.strip_prefix("playlist:")) {
+        let (id, filter) = rest.split_once(':').unwrap_or((rest, ""));
+        let Some(items) = step("playlist", api.playlist_tracks(id, |_| {}), |t| format!("{} items", t.len())).await
+        else {
+            return Ok(());
+        };
+        let streams = crate::stream::StreamClient::new(api.sp().clone());
+        for (i, it) in items.iter().enumerate() {
+            let Some(t) = it.item.as_ref() else { continue };
+            let artists: Vec<&str> = t.artists.iter().map(|a| a.name.as_str()).collect();
+            let matches = filter.is_empty()
+                || t.uri.ends_with(filter)
+                || t.name.to_lowercase().contains(&filter.to_lowercase());
+            if !matches {
+                continue;
+            }
+            println!("#{i:<3} {}  {} - {}  ({} ms)", t.uri, artists.join(", "), t.name, t.duration_ms);
+            if !filter.is_empty() {
+                step("  audio", streams.get_audio(&t.uri, 160), |a| format!("{} bytes", a.ogg.len())).await;
+            }
+        }
+        return Ok(());
+    }
+    // `--net-selftest playable:<playlist id>`: which of a playlist's tracks
+    // play directly, through an equivalent release, or not at all.
+    if let Some(id) = query.as_deref().and_then(|q| q.strip_prefix("playable:")) {
+        let Some(items) = step("playlist", api.playlist_tracks(id, |_| {}), |t| format!("{} items", t.len())).await
+        else {
+            return Ok(());
+        };
+        let streams = crate::stream::StreamClient::new(api.sp().clone());
+        let (mut direct, mut relinked, mut failed) = (0, 0, 0);
+        for (i, it) in items.iter().enumerate() {
+            let Some(t) = it.item.as_ref() else { continue };
+            if !t.uri.starts_with("spotify:track:") {
+                continue;
+            }
+            match streams.probe(&t.uri).await {
+                Ok(None) => direct += 1,
+                Ok(Some(alt)) => {
+                    relinked += 1;
+                    println!("#{i:<3} {} - {}  -> equivalent {alt}", t.uri, t.name);
+                }
+                Err(e) => {
+                    failed += 1;
+                    println!("#{i:<3} {} - {}  NOT PLAYABLE: {e:#}", t.uri, t.name);
+                }
+            }
+        }
+        println!("direct: {direct}, through an equivalent: {relinked}, not playable: {failed}");
+        return Ok(());
+    }
+    // `--net-selftest find:<text>`: track results of a search, and whether
+    // each one's audio can be fetched.
+    if let Some(text) = query.as_deref().and_then(|q| q.strip_prefix("find:")) {
+        let Some(found) = step("search", api.search(text), |_| String::new()).await else {
+            return Ok(());
+        };
+        let streams = crate::stream::StreamClient::new(api.sp().clone());
+        for t in found.tracks.map(|p| p.items).unwrap_or_default().into_iter().take(5) {
+            let artists: Vec<&str> = t.artists.iter().map(|a| a.name.as_str()).collect();
+            let album = t.album.as_ref().map(|a| a.name.as_str()).unwrap_or("");
+            println!("{}  {} - {}  [{album}]  ({} ms)", t.uri, artists.join(", "), t.name, t.duration_ms);
+            step("  audio", streams.get_audio(&t.uri, 160), |a| format!("{} bytes", a.ogg.len())).await;
+        }
+        return Ok(());
+    }
+    // `--net-selftest alternatives:<uri>`: the track's restrictions and the
+    // equivalent tracks its metadata lists.
+    if let Some(uri) = query.as_deref().and_then(|q| q.strip_prefix("alternatives:")) {
+        let id = uri.rsplit(':').next().unwrap_or(uri);
+        let gid = crate::net::codec::hex_encode(&crate::net::codec::base62_to_gid(id)?);
+        let Some(raw) = step("metadata", api.sp().get_protobuf(&format!("/metadata/4/track/{gid}?market=from_token")), |r| {
+            format!("{} bytes", r.len())
+        })
+        .await
+        else {
+            return Ok(());
+        };
+        let md = crate::net::pb::Msg::new(&raw);
+        println!("restrictions: {}", md.messages(11).count());
+        for alt in md.messages(13) {
+            let alt_id = crate::net::codec::gid_to_base62(alt.bytes(1));
+            println!("alternative: spotify:track:{alt_id}");
+        }
+        return Ok(());
+    }
+    // `--net-selftest audio:<uri>`: fetches a track's audio like the player.
+    if let Some(uri) = query.as_deref().and_then(|q| q.strip_prefix("audio:")) {
+        let streams = crate::stream::StreamClient::new(api.sp().clone());
+        step("audio", streams.get_audio(uri, 160), |a| format!("{} bytes", a.ogg.len())).await;
+        return Ok(());
+    }
     // `--net-selftest profile-check`: the profile endpoints answer (nothing
     // visible changes: same name, test picture uploaded but not applied).
     if query.as_deref() == Some("profile-check") {

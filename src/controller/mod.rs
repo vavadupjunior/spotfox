@@ -134,6 +134,8 @@ pub enum Cmd {
     FilterCollection(String),
     /// Playback speed (0.5 to 2.0).
     SetSpeed(f32),
+    /// Speed changes the tempo only (time-stretching) or tempo and pitch.
+    SetKeepPitch(bool),
     SetCompactRows(bool),
     /// Reloads the page that failed to load.
     Retry,
@@ -456,6 +458,7 @@ pub struct Controller {
     audio_out: Option<AudioHandle>,
     audio_duration_ms: u32,
     eq: EqHandle,
+    speed: crate::stretch::SpeedControl,
     source_seq: u64,
     current_source_seq: u64,
     queued: Option<QueuedNext>,
@@ -522,6 +525,7 @@ impl Controller {
             app.global::<AppState>()
                 .on_owns_playlist(move |id, _n| sh.library.lock().owned.iter().any(|(pid, _)| pid == id.as_str()));
         }
+        let speed = crate::stretch::SpeedControl::new(config.playback_speed, config.keep_pitch);
         let eq = EqHandle::new(EqSettings {
             enabled: config.eq_enabled,
             preamp_db: config.eq_preamp,
@@ -546,6 +550,7 @@ impl Controller {
             audio_out: None,
             audio_duration_ms: 0,
             eq,
+            speed,
             source_seq: 0,
             current_source_seq: 0,
             queued: None,
@@ -821,10 +826,14 @@ impl Controller {
                 self.config.playback_speed = speed;
                 // A slider being dragged: one write once it settles, not one per step.
                 self.save_config_soon();
-                if let Some(ref h) = self.audio_out {
-                    h.set_speed(speed);
-                }
+                self.apply_speed();
                 self.shared.ui(move |app| app.global::<AppState>().set_np_speed(speed));
+            }
+            Cmd::SetKeepPitch(on) => {
+                self.config.keep_pitch = on;
+                self.config.save();
+                self.apply_speed();
+                self.shared.ui(move |app| app.global::<AppState>().set_np_keep_pitch(on));
             }
             Cmd::SetCompactRows(on) => {
                 self.config.compact_rows = on;
