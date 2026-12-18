@@ -1,0 +1,53 @@
+// The library grid.
+
+import { AppState } from "../globals.slint";
+import { CardGrid, StickyHeader, Segmented, VCenter, SmoothScroll } from "../widgets.slint";
+import { Page, LargeTitle } from "common.slint";
+
+export component LibraryPage inherits Rectangle {
+    property <int> filter-index: AppState.library-filter == "playlist" ? 1
+        : (AppState.library-filter == "album" ? 2 : (AppState.library-filter == "artist" ? 3 : 0));
+
+    sv := SmoothScroll {
+        main: true;
+        bar-top: Page.toolbar;
+        content-height: content.preferred-height;
+
+        content := VerticalLayout {
+            alignment: start;
+            width: parent.width;
+            padding: Page.margin;
+            padding-top: Page.top;
+            spacing: 24px;
+
+            HorizontalLayout {
+                spacing: 16px;
+                LargeTitle {
+                    horizontal-stretch: 1;
+                    text: "Library";
+                    vertical-alignment: center;
+                }
+                VCenter {
+                    Segmented {
+                        labels: ["All", "Playlists", "Albums", "Artists"];
+                        current: root.filter-index;
+                        selected(i) => {
+                            AppState.set-library-filter(i == 1 ? "playlist" : (i == 2 ? "album" : (i == 3 ? "artist" : "all")));
+                        }
+                    }
+                }
+            }
+
+            CardGrid {
+                items: AppState.library-items;
+                open(it) => { AppState.navigate(it.kind, it.id); }
+                play(it) => { AppState.play-item(it.uri); }
+            }
+        }
+    }
+
+    StickyHeader {
+        solidity: sv.scroll-y / 56px;
+        title: "Library";
+    }
+}

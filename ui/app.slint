@@ -1,0 +1,1330 @@
+import "fonts/Inter.ttf";
+import { AppTheme, AppState, SceneClock, TrackRow, CardItem, NavEntry, ThemeInfo, LyricLine, Chrome } from "globals.slint";
+import {
+    IconButton, PlayButton, Cover, Bar, LinkText, Backdrop, VCenter, SmoothScroll, Tip, EqBars, Caption,
+    MenuPanel, MenuItem, MenuSeparator, PageMessage
+} from "widgets.slint";
+import {
+    Fade, HomePage, CollectionPage, ArtistPage, SearchPage, LibraryPage, QueuePage,
+    SettingsPage, LoginPage, LoadingPage, PlaylistDialog, ProfileDialog, ShortcutsDialog, AddShortcutsDialog
+} from "pages.slint";
+import { LyricsPage } from "lyrics.slint";
+import { Scene } from "scenes.slint";
+
+export { AppTheme, AppState, SceneClock, TrackRow, CardItem, NavEntry, ThemeInfo, LyricLine }
+
+// Window layout: a canvas (sidebar and player sit on it) and one raised sheet
+// holding the page and its toolbar. No title bar: the top strip drags the window.
+
+// Windows and Linux caption buttons, Windows 11 style. macOS keeps its native
+// traffic lights (see mac_window in main.rs).
+component CaptionButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> danger: false;
+    in property <string> label: "";
+    // Extends the hit area to the window edge so the screen corner stays
+    // clickable when maximized.
+    in property <length> reach-top: 0px;
+    in property <length> reach-right: 0px;
+    callback clicked;
+    width: 46px;
+    background: ta.pressed ? (root.danger ? #c42b1ccc : AppTheme.text.with-alpha(0.06))
+        : ta.has-hover ? (root.danger ? #c42b1c : AppTheme.text.with-alpha(0.09)) : transparent;
+    animate background { duration: 90ms; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Image {
+        source: root.icon;
+        width: 10px;
+        height: 10px;
+        colorize: root.danger && ta.has-hover ? #ffffff : AppTheme.text.with-alpha(0.85);
+    }
+    ta := TouchArea {
+        y: -root.reach-top;
+        width: root.width + root.reach-right;
+        height: root.height + root.reach-top;
+        clicked => { root.clicked(); }
+    }
+}
+// Sidebar
+
+// Search field: typing opens the results page in the sheet.
+component SearchField inherits Rectangle {
+    property <bool> focused: input.has-focus;
+    property <int> focus-seq: AppState.search-focus-seq;
+    changed focus-seq => { input.focus(); }
+    // Bumped when a recent search is picked: the field takes search-query.
+    property <int> fill-seq: AppState.search-fill-seq;
+    changed fill-seq => { input.text = AppState.search-query; }
+    changed focused => {
+        if root.focused && AppState.page != "search" {
+            AppState.navigate("search", "");
+        }
+    }
+
+    height: 32px;
+    border-radius: 9px;
+    background: root.focused ? AppTheme.fill-hover : (hover.has-hover ? AppTheme.fill-hover : AppTheme.fill);
+    animate background { duration: 140ms; }
+
+    hover := TouchArea {
+        mouse-cursor: text;
+        clicked => { input.focus(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 5px;
+        spacing: 7px;
+        VCenter {
+            Image {
+                source: @image-url("icons/search.svg");
+                width: 15px;
+                height: 15px;
+                colorize: root.focused ? AppTheme.text-2 : AppTheme.text-3;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            input := TextInput {
+                width: parent.width;
+                text: AppState.search-query;
+                color: AppTheme.text;
+                font-size: 13px;
+                font-weight: 500;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: AppTheme.accent.with-alpha(0.35);
+                selection-foreground-color: AppTheme.text;
+                edited => {
+                    AppState.search(self.text);
+                    if AppState.page != "search" {
+                        AppState.navigate("search", "");
+                    }
+                }
+                // Enter only commits the search (saved to recents); it must not
+                // start playback.
+                accepted => {
+                    AppState.commit-search(self.text);
+                    if AppState.page != "search" {
+                        AppState.navigate("search", "");
+                    }
+                }
+            }
+            if input.text == "": Text {
+                x: 0;
+                text: "Search";
+                color: AppTheme.text-3;
+                font-size: 13px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+        }
+        if input.text != "": VCenter {
+            IconButton {
+                icon: @image-url("icons/close.svg");
+                size: 22px;
+                icon-size: 12px;
+                tooltip: "Clear";
+                clicked => {
+                    input.text = "";
+                    AppState.search("");
+                    // Refocus only on the Search page: focusing the field elsewhere
+                    // would navigate to Search.
+                    if AppState.page == "search" {
+                        input.focus();
+                    }
+                }
+            }
+        }
+        if input.text == "" && !root.focused: VCenter {
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: AppTheme.separator;
+                Text {
+                    text: "/";
+                    color: AppTheme.text-3;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+            }
+        }
+        Rectangle { width: 1px; }
+    }
+
+    if root.focused: Rectangle {
+        border-radius: root.border-radius;
+        border-width: 2px;
+        border-color: AppTheme.focus;
+    }
+}
+
+// Background of a sidebar row: selection or hover pill.
+component RowBackground inherits Rectangle {
+    in property <bool> active;
+    in property <bool> hover;
+    border-radius: 8px;
+    // Flat fill instead of AppTheme.selection: no raised pill in the sidebar.
+    background: root.active ? AppTheme.text.with-alpha(AppTheme.dark ? 0.10 : 0.075) : (root.hover ? AppTheme.fill : transparent);
+    animate background { duration: 120ms; }
+}
+
+component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 34px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    RowBackground {
+        active: root.active;
+        hover: ta.has-hover;
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 11px;
+        VCenter {
+            Image {
+                source: root.icon;
+                width: 18px;
+                height: 18px;
+                colorize: root.active ? AppTheme.text : AppTheme.text-2;
+                animate colorize { duration: 140ms; }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: AppTheme.text;
+            font-size: 13.5px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component PlaylistItem inherits Rectangle {
+    in property <NavEntry> entry;
+    in property <bool> active;
+    in property <bool> liked-tile: false;
+    in property <bool> playing: false;
+    callback clicked;
+    height: 46px;
+    accessible-role: button;
+    accessible-label: root.entry.title;
+    accessible-action-default => { root.clicked(); }
+
+    RowBackground {
+        active: root.active;
+        hover: ta.has-hover;
+    }
+
+    // Right-click menu, at the pointer (not for "Liked Songs").
+    property <length> menu-x;
+    property <length> menu-y;
+    property <bool> owned: AppState.owns-playlist(root.entry.id, AppState.my-playlists.length);
+    menu := PopupWindow {
+        x: root.menu-x;
+        y: root.menu-y;
+        close-policy: close-on-click-outside;
+        MenuPanel {
+            width: 214px;
+            MenuItem {
+                text: "Play";
+                icon: @image-url("icons/play.svg");
+                clicked => {
+                    AppState.play-item(root.entry.uri);
+                    menu.close();
+                }
+            }
+            MenuItem {
+                text: "Copy Link";
+                icon: @image-url("icons/link.svg");
+                clicked => {
+                    AppState.copy-link(root.entry.uri);
+                    menu.close();
+                }
+            }
+            if root.owned: MenuItem {
+                text: "Edit Details…";
+                icon: @image-url("icons/edit.svg");
+                clicked => {
+                    // Open the playlist's page first so the dialog gets its
+                    // current description.
+                    if !(AppState.page == "collection" && AppState.active-id == root.entry.id) {
+                        AppState.navigate(root.entry.kind, root.entry.id);
+                    }
+                    AppState.open-playlist-dialog("edit-playlist", root.entry.id, root.entry.title, "");
+                    menu.close();
+                }
+            }
+            if root.entry.kind == "playlist": MenuSeparator { }
+            if root.owned: MenuItem {
+                text: "Delete Playlist…";
+                icon: @image-url("icons/delete.svg");
+                danger: true;
+                clicked => {
+                    AppState.open-playlist-dialog("delete-playlist", root.entry.id, root.entry.title, "");
+                    menu.close();
+                }
+            }
+            if !root.owned && root.entry.kind == "playlist": MenuItem {
+                text: "Remove from Your Library";
+                icon: @image-url("icons/remove_circle.svg");
+                clicked => {
+                    AppState.remove-playlist(root.entry.id);
+                    menu.close();
+                }
+            }
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        pointer-event(ev) => {
+            if ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down && !root.liked-tile && root.entry.uri != "" {
+                root.menu-x = self.mouse-x;
+                root.menu-y = self.mouse-y;
+                menu.show();
+            }
+        }
+        HorizontalLayout {
+            padding: 6px;
+            padding-right: 10px;
+            spacing: 10px;
+            Cover {
+                width: 34px;
+                radius: 6px;
+                source: root.entry.cover;
+                liked-tile: root.liked-tile;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 1px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.entry.title;
+                    color: root.playing ? AppTheme.accent : AppTheme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.entry.subtitle;
+                    color: AppTheme.text-2;
+                    font-size: 11.5px;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+            }
+            if root.playing: VCenter {
+                EqBars {
+                    active: AppState.np-playing;
+                }
+            }
+        }
+    }
+}
+
+// Avatar: the signed-in account's profile picture, or a neutral silhouette.
+component Avatar inherits Rectangle {
+    in property <length> size: 28px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: AppTheme.fill-strong;
+    clip: true;
+    if AppState.user-image.width == 0: Image {
+        source: @image-url("icons/person.svg");
+        width: root.size * 0.56;
+        height: self.width;
+        colorize: AppTheme.text-2;
+    }
+    if AppState.user-image.width > 0: Image {
+        source: AppState.user-image;
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+    }
+}
+
+// Sidebar footer: profile (opens Settings), light/dark toggle, Settings button.
+component Footer inherits HorizontalLayout {
+    height: 44px;
+    padding-left: 8px;
+    padding-right: 4px;
+    spacing: 4px;
+
+    Rectangle {
+        horizontal-stretch: 1;
+        accessible-role: button;
+        accessible-label: "Settings";
+        accessible-action-default => { AppState.navigate("settings", ""); }
+        HorizontalLayout {
+            spacing: 10px;
+            VCenter { Avatar { } }
+            Text {
+                horizontal-stretch: 1;
+                text: AppState.user-name != "" ? AppState.user-name : "Account";
+                color: AppTheme.text;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        TouchArea {
+            clicked => { AppState.navigate("settings", ""); }
+        }
+    }
+    VCenter {
+        IconButton {
+            icon: AppTheme.dark ? @image-url("icons/sun.svg") : @image-url("icons/moon.svg");
+            size: 30px;
+            icon-size: 16px;
+            tooltip: AppTheme.dark ? "Light Appearance" : "Dark Appearance";
+            clicked => { AppState.set-theme(AppTheme.dark ? "Light" : "Dark"); }
+        }
+    }
+    VCenter {
+        IconButton {
+            icon: @image-url("icons/settings.svg");
+            size: 30px;
+            icon-size: 16px;
+            active: AppState.page == "settings";
+            tooltip: AppState.page == "settings" ? "Close Settings" : "Settings";
+            // A second click closes Settings and goes back.
+            clicked => {
+                if AppState.page != "settings" {
+                    AppState.navigate("settings", "");
+                } else if AppState.can-go-back {
+                    AppState.go-back();
+                } else {
+                    AppState.navigate("home", "");
+                }
+            }
+        }
+    }
+}
+
+component Sidebar inherits Rectangle {
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 0px;
+        padding-bottom: 4px;
+        spacing: 2px;
+
+        // Brand strip, part of the window drag area. On macOS it starts after
+        // the traffic lights.
+        HorizontalLayout {
+            height: 52px;
+            padding-left: AppState.mac ? 74px : 8px;
+            spacing: 9px;
+            alignment: start;
+            VCenter {
+                Image {
+                    source: @image-url("icons/app.svg");
+                    width: 22px;
+                    height: 22px;
+                }
+            }
+            Text {
+                text: "Spotfox";
+                color: AppTheme.text;
+                font-size: 15px;
+                font-weight: 700;
+                letter-spacing: -0.2px;
+                vertical-alignment: center;
+            }
+        }
+
+        SearchField { }
+
+        Rectangle { height: 10px; }
+
+        NavItem {
+            icon: @image-url("icons/home.svg");
+            text: "Home";
+            active: AppState.page == "home";
+            clicked => { AppState.navigate("home", ""); }
+        }
+        NavItem {
+            icon: @image-url("icons/library.svg");
+            text: "Library";
+            active: AppState.page == "library";
+            clicked => { AppState.navigate("library", ""); }
+        }
+
+        HorizontalLayout {
+            height: 38px;
+            padding-left: 10px;
+            padding-right: 4px;
+            padding-top: 10px;
+            Caption {
+                text: "Playlists";
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            VCenter {
+                IconButton {
+                    icon: @image-url("icons/plus.svg");
+                    size: 24px;
+                    icon-size: 14px;
+                    tooltip: "New Playlist";
+                    clicked => { AppState.open-create-playlist(""); }
+                }
+            }
+        }
+
+        scroll := SmoothScroll {
+            vertical-stretch: 1;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                spacing: 1px;
+                PlaylistItem {
+                    entry: {
+                        id: "liked",
+                        uri: "",
+                        kind: "liked",
+                        title: "Liked Songs",
+                        subtitle: AppState.liked-count > 0 ? AppState.format-count(AppState.liked-count) + (AppState.liked-count == 1 ? " song" : " songs") : "Playlist",
+                    };
+                    liked-tile: true;
+                    active: AppState.page == "collection" && AppState.active-id == "liked";
+                    playing: AppState.np-context-uri != "" && AppState.np-context-uri.ends-with(":collection");
+                    clicked => { AppState.navigate("liked", ""); }
+                }
+                for e in AppState.playlists: PlaylistItem {
+                    entry: e;
+                    active: AppState.page == "collection" && AppState.active-id == e.id;
+                    playing: AppState.np-context-uri == e.uri;
+                    clicked => { AppState.navigate(e.kind, e.id); }
+                }
+                Rectangle { height: 6px; }
+            }
+        }
+
+        // Divider, shown only when the playlist list can scroll.
+        Rectangle {
+            height: 1px;
+            background: AppTheme.separator;
+            opacity: scroll.max-scroll > 0px ? 1 : 0;
+        }
+
+        VerticalLayout {
+            padding-top: 6px;
+            padding-bottom: 2px;
+            Footer { }
+        }
+    }
+}
+
+// Player
+
+// Playback speed (tempo and pitch together). When not 1x the button turns
+// accent-colored and shows the value, so a changed speed isn't forgotten.
+component SpeedButton inherits Rectangle {
+    property <bool> altered: Math.abs(AppState.np-speed - 1.0) > 0.001;
+    property <length> panel-width: 264px;
+    // Exact content height (the panel opens above the button):
+    // margins 2 x 5 + 6 + 8, header 28, gap 8, slider 18, ticks 18,
+    // gap 4, divider 9, four presets 4 x 32, gap 6, note 16.
+    property <length> panel-height: 10px + 6px + 8px + 28px + 8px + 18px + 18px + 4px + 9px + 4 * 32px + 6px + 16px;
+    property <[{label: string, speed: float}]> presets: [
+        { label: "Slowed", speed: 0.8 },
+        { label: "Normal", speed: 1.0 },
+        { label: "Sped Up", speed: 1.25 },
+        { label: "Nightcore", speed: 1.35 },
+    ];
+    pure function fmt(s: float) -> string {
+        return (Math.round(s * 100) / 100) + "×";
+    }
+    function pick(s: float) {
+        AppState.np-speed = s;
+        AppState.set-speed(s);
+    }
+    width: row.preferred-width;
+    height: 32px;
+    accessible-role: button;
+    accessible-label: "Playback speed " + root.fmt(AppState.np-speed);
+    accessible-action-default => { panel.show(); }
+
+    row := HorizontalLayout {
+        spacing: 0px;
+        IconButton {
+            icon: @image-url("icons/speed.svg");
+            icon-size: 18px;
+            active: root.altered;
+            tooltip: root.altered ? "Playback speed: " + root.fmt(AppState.np-speed) : "Playback speed";
+            clicked => { panel.show(); }
+        }
+        if root.altered: Text {
+            text: root.fmt(AppState.np-speed);
+            color: AppTheme.accent;
+            font-size: 11.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { panel.show(); }
+            }
+        }
+    }
+
+    panel := PopupWindow {
+        x: (root.width - root.panel-width) / 2;
+        y: -root.panel-height - 12px;
+        close-policy: close-on-click-outside;
+        MenuPanel {
+            width: root.panel-width;
+            height: root.panel-height;
+            VerticalLayout {
+                padding: 8px;
+                padding-top: 6px;
+                spacing: 0px;
+                HorizontalLayout {
+                    height: 28px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Playback Speed";
+                        color: AppTheme.text;
+                        font-size: 13px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.fmt(AppState.np-speed);
+                        color: root.altered ? AppTheme.accent : AppTheme.text-2;
+                        font-size: 13px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { height: 8px; }
+                // From 0.5x to 1.5x, centered on 1x, in 0.05x steps.
+                Bar {
+                    height: 18px;
+                    live: true;
+                    bipolar: true;
+                    knob-always: true;
+                    value: AppState.np-speed - 0.5;
+                    changed(v) => { root.pick(Math.round((0.5 + v) * 20) / 20); }
+                }
+                HorizontalLayout {
+                    height: 18px;
+                    Text { text: "0.5×"; color: AppTheme.text-3; font-size: 10.5px; font-weight: 600; }
+                    Text { horizontal-stretch: 1; text: "1×"; color: AppTheme.text-3; font-size: 10.5px; font-weight: 600; horizontal-alignment: center; }
+                    Text { text: "1.5×"; color: AppTheme.text-3; font-size: 10.5px; font-weight: 600; }
+                }
+                Rectangle { height: 4px; }
+                MenuSeparator { }
+                for p in root.presets: MenuItem {
+                    text: p.label + "  ·  " + root.fmt(p.speed);
+                    icon: Math.abs(AppState.np-speed - p.speed) < 0.001 ? @image-url("icons/check.svg") : @image-url("");
+                    clicked => {
+                        root.pick(p.speed);
+                        panel.close();
+                    }
+                }
+                Rectangle { height: 6px; }
+                Text {
+                    height: 16px;
+                    text: "Tempo and pitch change together.";
+                    color: AppTheme.text-3;
+                    font-size: 11px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+component PlayerBar inherits Rectangle {
+    property <float> saved-volume: 0.5;
+
+    // After a seek, show the target until the backend position catches up (or
+    // 900 ms pass), so a stale in-flight position doesn't snap the bar back.
+    property <bool> seek-held: false;
+    property <int> seek-ms: 0;
+    property <int> position: AppState.np-position;
+    property <int> shown-position: root.seek-held ? root.seek-ms : root.position;
+    property <string> track: AppState.np-uri;
+    changed position => {
+        if root.seek-held && root.position >= root.seek-ms && root.position - root.seek-ms < 2000 {
+            root.seek-held = false;
+        }
+    }
+    changed track => { root.seek-held = false; }
+    Timer {
+        interval: 900ms;
+        running: root.seek-held;
+        triggered => { root.seek-held = false; }
+    }
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 22px;
+        spacing: 16px;
+
+        // Current track
+        HorizontalLayout {
+            width: 30%;
+            spacing: 12px;
+            alignment: start;
+            VCenter {
+                Cover {
+                    width: 48px;
+                    height: 48px;
+                    radius: 8px;
+                    source: AppState.np-cover;
+                    dim: cta.has-hover && AppState.np-album-id != "";
+                    drop-shadow-blur: 14px;
+                    drop-shadow-offset-y: 4px;
+                    drop-shadow-color: AppState.np-has-track ? AppTheme.shadow-soft : transparent;
+                    cta := TouchArea {
+                        enabled: AppState.np-has-track;
+                        clicked => {
+                            if AppState.np-album-id != "" {
+                                AppState.navigate("album", AppState.np-album-id);
+                            }
+                        }
+                    }
+                }
+            }
+            if AppState.np-has-track: VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                max-width: 240px;
+                Text {
+                    text: AppState.np-title;
+                    color: AppTheme.text;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                LinkText {
+                    text: AppState.np-artists;
+                    font-size: 12.5px;
+                    font-weight: 500;
+                    overflow: elide;
+                    link-enabled: AppState.np-artist-id != "";
+                    clicked => { AppState.navigate("artist", AppState.np-artist-id); }
+                }
+            }
+            if AppState.np-has-track: VCenter {
+                IconButton {
+                    icon: AppState.np-liked ? @image-url("icons/heart.svg") : @image-url("icons/heart_outline.svg");
+                    size: 30px;
+                    icon-size: 16px;
+                    active: AppState.np-liked;
+                    tooltip: AppState.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs";
+                    clicked => { AppState.toggle-like(); }
+                }
+            }
+        }
+
+        // Controls
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                VCenter {
+                    IconButton {
+                        icon: @image-url("icons/shuffle.svg");
+                        icon-size: 17px;
+                        active: AppState.np-shuffle;
+                        show-dot: true;
+                        enabled: AppState.np-has-track;
+                        tooltip: AppState.np-shuffle ? "Shuffle: On" : "Shuffle";
+                        clicked => { AppState.toggle-shuffle(); }
+                    }
+                }
+                VCenter {
+                    IconButton {
+                        icon: @image-url("icons/prev.svg");
+                        size: 34px;
+                        icon-size: 22px;
+                        tint: AppTheme.text;
+                        enabled: AppState.np-has-track;
+                        tooltip: "Previous";
+                        clicked => { AppState.prev(); }
+                    }
+                }
+                VCenter {
+                    PlayButton {
+                        size: 36px;
+                        playing: AppState.np-playing;
+                        loading: AppState.np-loading;
+                        enabled: AppState.np-has-track;
+                        tooltip: AppState.np-playing ? "Pause" : "Play";
+                        clicked => { AppState.toggle-play(); }
+                    }
+                }
+                VCenter {
+                    IconButton {
+                        icon: @image-url("icons/next.svg");
+                        size: 34px;
+                        icon-size: 22px;
+                        tint: AppTheme.text;
+                        enabled: AppState.np-has-track;
+                        tooltip: "Next";
+                        clicked => { AppState.next(); }
+                    }
+                }
+                VCenter {
+                    IconButton {
+                        icon: AppState.np-repeat == 2 ? @image-url("icons/repeat_one.svg") : @image-url("icons/repeat.svg");
+                        icon-size: 17px;
+                        active: AppState.np-repeat > 0;
+                        show-dot: true;
+                        enabled: AppState.np-has-track;
+                        tooltip: AppState.np-repeat == 2 ? "Repeat: One" : (AppState.np-repeat == 1 ? "Repeat: All" : "Repeat");
+                        clicked => { AppState.cycle-repeat(); }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    width: 40px;
+                    text: AppState.format-time(root.shown-position);
+                    color: AppState.np-has-track ? AppTheme.text-2 : AppTheme.text-3;
+                    font-size: 11.5px;
+                    font-weight: 500;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                seek := Bar {
+                    horizontal-stretch: 1;
+                    enabled: AppState.np-has-track;
+                    value: AppState.np-duration > 0 ? root.shown-position / AppState.np-duration : 0;
+                    changed(v) => {
+                        root.seek-ms = Math.round(v * AppState.np-duration);
+                        root.seek-held = true;
+                        AppState.seek(root.seek-ms);
+                    }
+                }
+                Text {
+                    width: 40px;
+                    text: AppState.format-time(AppState.np-duration);
+                    color: AppState.np-has-track ? AppTheme.text-2 : AppTheme.text-3;
+                    font-size: 11.5px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Speed, lyrics, queue and volume
+        VCenter {
+            width: 30%;
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                VCenter {
+                    SpeedButton { }
+                }
+                VCenter {
+                    IconButton {
+                        icon: @image-url("icons/lyrics.svg");
+                        icon-size: 18px;
+                        active: AppState.lyrics-open;
+                        show-dot: true;
+                        tooltip: AppState.lyrics-open ? "Hide lyrics" : "Lyrics";
+                        clicked => { AppState.toggle-lyrics(); }
+                    }
+                }
+                VCenter {
+                    IconButton {
+                        icon: @image-url("icons/queue.svg");
+                        icon-size: 18px;
+                        active: AppState.page == "queue" && !AppState.lyrics-open;
+                        show-dot: true;
+                        tooltip: AppState.page == "queue" && !AppState.lyrics-open ? "Close queue" : "Queue";
+                        clicked => {
+                            if (AppState.lyrics-open) {
+                                AppState.toggle-lyrics();
+                                if (AppState.page != "queue") {
+                                    AppState.navigate("queue", "");
+                                }
+                            } else if (AppState.page == "queue") {
+                                AppState.go-back();
+                            } else {
+                                AppState.navigate("queue", "");
+                            }
+                        }
+                    }
+                }
+                VCenter {
+                    IconButton {
+                        icon: AppState.np-volume <= 0.001 ? @image-url("icons/volume_off.svg") : @image-url("icons/volume.svg");
+                        icon-size: 18px;
+                        tooltip: AppState.np-volume <= 0.001 ? "Unmute" : "Mute";
+                        clicked => {
+                            if AppState.np-volume > 0.001 {
+                                root.saved-volume = AppState.np-volume;
+                                AppState.np-volume = 0;
+                            } else {
+                                AppState.np-volume = Math.max(0.05, root.saved-volume);
+                            }
+                            AppState.set-volume(AppState.np-volume);
+                        }
+                    }
+                }
+                Rectangle {
+                    width: 108px;
+                    Bar {
+                        width: parent.width;
+                        live: true;
+                        value: AppState.np-volume;
+                        changed(v) => {
+                            AppState.np-volume = v;
+                            AppState.set-volume(v);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Preview only: advance the position here. The backend sets np-clocked and
+    // drives the position from the audio output; two independent clocks would drift.
+    Timer {
+        interval: 250ms;
+        running: !AppState.np-clocked && AppState.np-playing && !seek.dragging && AppState.np-duration > 0;
+        triggered => {
+            AppState.np-position = Math.min(AppState.np-position + 250, AppState.np-duration);
+        }
+    }
+}
+
+// Window
+
+export component AppWindow inherits Window {
+    title: "Spotfox";
+    icon: @image-url("icons/app.svg");
+    // macOS keeps its native frame (corners, shadow, traffic lights), made
+    // transparent by the backend. Elsewhere the app draws its own.
+    no-frame: !AppState.mac;
+    resize-border-width: 6px;
+    preferred-width: 1340px;
+    preferred-height: 860px;
+    min-width: 1000px;
+    min-height: 660px;
+    background: AppTheme.canvas;
+    default-font-family: AppTheme.font;
+    forward-focus: keys;
+
+    property <bool> in-app: AppState.page != "login" && AppState.page != "loading";
+    // Fired on resize; the macOS backend repositions the traffic lights.
+    callback geometry-changed();
+    changed width => { root.geometry-changed(); }
+    changed height => { root.geometry-changed(); }
+    // Inset for the part of a maximized window that overflows the screen.
+    property <length> bleed: root.maximized ? AppState.window-bleed : 0px;
+    // Strength of the sheet's inner shadows.
+    property <float> sheet-shade: AppTheme.dark ? 0.15 : 0.035;
+    property <length> sidebar-width: 248px;
+    property <length> toolbar-height: 52px;
+    property <length> player-height: 76px;
+
+    // Scene clock: fixed-rate timer, stopped with no scene or when minimized.
+    // Each tick adds the real elapsed time from the backend, so late ticks on a
+    // busy UI don't slow the scene. After a pause (>= 250 ms) or in the preview
+    // it adds one step. Not animation-tick(): reading it requests extra frames.
+    property <duration> scene-wall: -1ms;
+    Timer {
+        interval: SceneClock.step;
+        running: AppTheme.scene != "" && !root.minimized;
+        triggered => {
+            let wall = SceneClock.wall();
+            let elapsed = wall - root.scene-wall;
+            SceneClock.now += wall >= 0ms && root.scene-wall >= 0ms && elapsed > 0ms && elapsed < 250ms ? elapsed : SceneClock.step;
+            root.scene-wall = wall;
+        }
+    }
+
+    // Outside the Search page, give focus back to the shortcuts so Space
+    // stays play/pause.
+    property <string> page: AppState.page;
+    changed page => {
+        if root.page != "search" && AppState.dialog == "" {
+            keys.focus();
+        }
+    }
+    // Same for navigation between pages of the same kind (playlist to
+    // playlist), where a collection search field may hold focus.
+    property <int> nav: AppState.nav-seq;
+    changed nav => {
+        if root.page != "search" && AppState.dialog == "" {
+            keys.focus();
+        }
+    }
+    // When a dialog closes, the keyboard goes back to the shortcuts.
+    property <string> dialog: AppState.dialog;
+    changed dialog => {
+        if root.dialog == "" {
+            keys.focus();
+        }
+    }
+
+    Backdrop {
+        width: root.width;
+        height: root.height;
+        cover-x: root.in-app ? root.bleed + root.sidebar-width : 100000px;
+        cover-bottom: root.in-app ? root.height - root.bleed - root.player-height : 0px;
+    }
+
+    keys := FocusScope {
+        x: root.bleed;
+        y: root.bleed;
+        width: root.width - 2 * root.bleed;
+        height: root.height - 2 * root.bleed;
+        key-pressed(ev) => {
+            if (!root.in-app) {
+                return reject;
+            }
+            let ctrl = ev.modifiers.control || ev.modifiers.meta;
+            // While a dialog is open, only Escape is handled.
+            if (AppState.dialog != "" && ev.text != Key.Escape) {
+                return reject;
+            }
+            if (ev.text == Key.Escape) {
+                if (AppState.dialog != "") {
+                    AppState.dialog = "";
+                    return accept;
+                }
+                if (AppState.lyrics-open) {
+                    AppState.toggle-lyrics();
+                    return accept;
+                }
+                if (AppState.can-go-back) {
+                    AppState.go-back();
+                    return accept;
+                }
+                return reject;
+            }
+            if (ctrl && (ev.text == "f" || ev.text == "F")) {
+                // On a collection: search within it; elsewhere, the global search.
+                if (AppState.page == "collection" && !AppState.lyrics-open) {
+                    AppState.coll-filter-focus-seq += 1;
+                } else {
+                    AppState.search-focus-seq += 1;
+                }
+                return accept;
+            }
+            if (ctrl && ev.text == "/") {
+                AppState.dialog = AppState.dialog == "shortcuts" ? "" : "shortcuts";
+                return accept;
+            }
+            if (ctrl && (ev.text == Key.UpArrow || ev.text == Key.DownArrow)) {
+                let step = ev.text == Key.UpArrow ? 0.05 : -0.05;
+                AppState.np-volume = Math.max(0, Math.min(1, AppState.np-volume + step));
+                AppState.set-volume(AppState.np-volume);
+                return accept;
+            }
+            if (!ctrl && !ev.modifiers.alt && !ev.modifiers.shift
+                && (ev.text == Key.LeftArrow || ev.text == Key.RightArrow) && AppState.np-duration > 0) {
+                let delta = ev.text == Key.RightArrow ? 5000 : -5000;
+                AppState.seek(Math.max(0, Math.min(AppState.np-duration - 1000, AppState.np-position + delta)));
+                return accept;
+            }
+            if (!ctrl && !ev.modifiers.alt && ev.text == "/") {
+                AppState.search-focus-seq += 1;
+                return accept;
+            }
+            if (ctrl && ev.text == Key.LeftArrow) {
+                AppState.prev();
+                return accept;
+            }
+            if (ctrl && ev.text == Key.RightArrow) {
+                AppState.next();
+                return accept;
+            }
+            if (ctrl && (ev.text == "l" || ev.text == "L")) {
+                AppState.toggle-like();
+                return accept;
+            }
+            if (ev.text == " " || ev.text == Key.Space) {
+                AppState.toggle-play();
+                return accept;
+            }
+            return reject;
+        }
+
+        if !root.in-app: Rectangle {
+            if AppState.page == "login": Fade {
+                LoginPage { }
+            }
+            if AppState.page == "loading": Fade {
+                LoadingPage { }
+            }
+        }
+
+        if root.in-app: VerticalLayout {
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                Sidebar {
+                    width: root.sidebar-width;
+                }
+
+                // The sheet
+                Rectangle {
+                    horizontal-stretch: 1;
+
+                    Rectangle {
+                        border-top-left-radius: 12px;
+                        border-bottom-left-radius: 12px;
+                        background: AppTheme.sheet;
+                        // No drop shadow: the sheet looks recessed (inner
+                        // shadows below).
+
+                        Rectangle {
+                            border-top-left-radius: 12px;
+                            border-bottom-left-radius: 12px;
+                            clip: true;
+
+                            // The canvas scene continues, dimmed, under the page.
+                            if AppTheme.scene != "" && !AppState.lyrics-open: Scene {
+                                world-width: root.width;
+                                world-height: root.height;
+                                origin-x: root.bleed + root.sidebar-width;
+                                origin-y: root.bleed;
+                                strength: AppTheme.dark ? 0.5 : 0.6;
+                                plane: "sheet";
+                            }
+
+                            if AppState.page == "home": Fade {
+                                HomePage { }
+                            }
+                            if AppState.page == "search": Fade {
+                                SearchPage { }
+                            }
+                            if AppState.page == "library": Fade {
+                                LibraryPage { }
+                            }
+                            if AppState.page == "collection": Fade {
+                                CollectionPage { }
+                            }
+                            if AppState.page == "artist": Fade {
+                                ArtistPage { }
+                            }
+                            if AppState.page == "queue": Fade {
+                                QueuePage { }
+                            }
+                            if AppState.page == "settings": Fade {
+                                SettingsPage { }
+                            }
+                            // Page load error with retry; the empty TouchArea
+                            // blocks clicks to the page underneath.
+                            if AppState.page-error != "" && !AppState.lyrics-open: Rectangle {
+                                background: AppTheme.sheet;
+                                TouchArea { }
+                                PageMessage {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    icon: AppState.page-error == "offline" ? @image-url("icons/offline.svg") : @image-url("icons/alert.svg");
+                                    title: AppState.page-error == "offline" ? "You're offline" : "Couldn't load this page";
+                                    text: AppState.page-error == "offline"
+                                        ? "Check your internet connection, then try again."
+                                        : "Spotify didn't answer as expected. Try again in a moment.";
+                                    action: "Try Again";
+                                    act => {
+                                        AppState.page-error = "";
+                                        AppState.retry();
+                                    }
+                                }
+                            }
+                            if AppState.lyrics-open: LyricsPage {
+                                world-width: root.width;
+                                world-height: root.height;
+                                origin-x: root.bleed + root.sidebar-width;
+                                origin-y: root.bleed;
+                            }
+
+                            // Inner shadows: the sidebar's on the left edge, and
+                            // the player's, lighter, at the bottom.
+                            Rectangle {
+                                x: 0px;
+                                width: 8px;
+                                background: @linear-gradient(90deg, #000000.with-alpha(root.sheet-shade) 0%, #00000000 100%);
+                            }
+                            Rectangle {
+                                y: parent.height - self.height;
+                                height: 7px;
+                                background: @linear-gradient(0deg, #000000.with-alpha(root.sheet-shade * 0.6) 0%, #00000000 100%);
+                            }
+                        }
+
+                        Rectangle {
+                            border-top-left-radius: 12px;
+                            border-bottom-left-radius: 12px;
+                            border-width: 1px;
+                            border-color: AppTheme.edge;
+                        }
+                    }
+                }
+            }
+
+            PlayerBar {
+                height: root.player-height;
+            }
+        }
+    }
+
+    // Window drag strip: the sidebar brand and the sheet toolbar.
+    // Double-click: maximize / restore.
+    WindowMoveArea {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.bleed + root.toolbar-height;
+        TouchArea {
+            double-clicked => { root.maximized = !root.maximized; }
+        }
+    }
+
+    // Back button in the sheet toolbar. With lyrics or the queue open it
+    // closes that panel instead.
+    if root.in-app: IconButton {
+        x: root.bleed + root.sidebar-width + 14px;
+        y: root.bleed + (root.toolbar-height - self.height) / 2;
+        size: 28px;
+        icon-size: 16px;
+        icon: AppState.lyrics-open || AppState.page == "queue" ? @image-url("icons/chevron_down.svg") : @image-url("icons/chevron_left.svg");
+        tint: AppTheme.text;
+        filled: true;
+        enabled: AppState.lyrics-open || AppState.page == "queue" || AppState.can-go-back;
+        tooltip: AppState.lyrics-open ? "Close Lyrics" : (AppState.page == "queue" ? "Close queue" : "Back");
+        clicked => {
+            if (AppState.lyrics-open) {
+                AppState.toggle-lyrics();
+            } else {
+                AppState.go-back();
+            }
+        }
+    }
+
+    // Artist play button next to Back, shown once the artist banner has
+    // scrolled off (Chrome.artist-play).
+    if root.in-app && !AppState.lyrics-open && AppState.page == "artist": PlayButton {
+        property <bool> here: AppState.np-context-uri == AppState.artist-uri && AppState.artist-uri != "";
+        x: root.bleed + root.sidebar-width + 14px + 28px + 10px;
+        y: root.bleed + (root.toolbar-height - self.height) / 2;
+        size: 28px;
+        playing: AppState.np-playing && self.here;
+        enabled: Chrome.artist-play;
+        opacity: Chrome.artist-play ? 1 : 0;
+        tooltip: AppState.np-playing && self.here ? "Pause" : "Play";
+        clicked => {
+            if self.here {
+                AppState.toggle-play();
+            } else {
+                AppState.play-item(AppState.artist-uri);
+            }
+        }
+    }
+
+    // Caption buttons in the top-right corner; hit areas reach the window edge.
+    if !AppState.mac: HorizontalLayout {
+        x: root.width - self.width - root.bleed;
+        y: root.bleed;
+        width: self.preferred-width;
+        height: root.toolbar-height;
+        CaptionButton {
+            icon: @image-url("icons/win_min.svg");
+            label: "Minimize";
+            reach-top: root.bleed;
+            clicked => { root.minimized = true; }
+        }
+        CaptionButton {
+            icon: root.maximized ? @image-url("icons/win_restore.svg") : @image-url("icons/win_max.svg");
+            label: root.maximized ? "Restore" : "Maximize";
+            reach-top: root.bleed;
+            clicked => { root.maximized = !root.maximized; }
+        }
+        CaptionButton {
+            icon: @image-url("icons/win_close.svg");
+            danger: true;
+            label: "Close";
+            reach-top: root.bleed;
+            reach-right: root.bleed;
+            clicked => { root.close(); }
+        }
+    }
+    // Window border for frameless windows. Radius matches the Windows 11
+    // rounded corners (win_fix::round_corners); Linux corners are square.
+    if !root.maximized && !AppState.mac: Rectangle {
+        border-radius: AppState.platform == "windows" ? 8px : 0px;
+        border-width: 1px;
+        border-color: AppTheme.dark ? #ffffff14 : #0000001c;
+    }
+
+    if root.in-app && AppState.dialog != "" && AppState.dialog != "shortcuts" && AppState.dialog != "edit-profile" && AppState.dialog != "add-shortcuts": PlaylistDialog {
+        width: root.width;
+        height: root.height;
+    }
+    if root.in-app && AppState.dialog == "shortcuts": ShortcutsDialog {
+        width: root.width;
+        height: root.height;
+    }
+    if root.in-app && AppState.dialog == "edit-profile": ProfileDialog {
+        width: root.width;
+        height: root.height;
+    }
+    if root.in-app && AppState.dialog == "add-shortcuts": AddShortcutsDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    // Toast, above the player, centered on the sheet.
+    toast := Rectangle {
+        property <length> rest-y: root.height - root.player-height - self.height - 22px;
+        x: (root.in-app ? root.sidebar-width : 0px) + (root.width - (root.in-app ? root.sidebar-width : 0px) - self.width) / 2;
+        y: AppState.toast-visible ? self.rest-y : self.rest-y + 14px;
+        width: Math.min(toast-text.preferred-width + 36px, root.width - (root.in-app ? root.sidebar-width : 0px) - 48px);
+        height: 36px;
+        border-radius: 18px;
+        background: AppTheme.ink;
+        opacity: AppState.toast-visible ? 1 : 0;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: AppTheme.shadow;
+        animate y { duration: 280ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.1); }
+        animate opacity { duration: 200ms; }
+
+        toast-text := Text {
+            width: parent.width - 36px;
+            text: AppState.toast-text;
+            color: AppTheme.ink-text;
+            font-size: 13px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}

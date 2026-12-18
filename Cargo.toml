@@ -1,0 +1,97 @@
+[package]
+name = "spotfox"
+version = "0.1.0"
+edition = "2024"
+description = "A light, themable desktop music client for Spotify (Free and Premium)"
+license = "GPL-3.0-only"
+
+[dependencies]
+slint = { version = "1.19", features = ["raw-window-handle-06"] }
+raw-window-handle = "0.6"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "http2", "charset", "query", "form", "system-proxy"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+arboard = { version = "3", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+directories = "6"
+open = "5"
+souvlaki = { version = "0.9", default-features = false }
+futures = "0.3"
+parking_lot = "0.12"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+hex = "0.4"
+rodio = { version = "0.20", default-features = false, features = ["vorbis"] }
+ogg = "0.8"
+lewton = "0.10"
+symphonia = { version = "0.5", default-features = false, features = ["flac"] }
+sori-mp3-enc = "0.3"
+sha1 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+shannon = "0.2"
+num-bigint = "0.5"
+num-integer = "0.1"
+num-traits = "0.2"
+rand = "0.9"
+flate2 = "1"
+# The system's TLS (SChannel on Windows, Secure Transport on macOS, OpenSSL
+# on Linux) for the dealer WebSocket; already used by reqwest.
+native-tls = "0.2"
+tokio-native-tls = "0.3"
+
+# Windows: Start menu and desktop shortcuts (Shell links carrying the app's
+# identity, so Windows names it in the media overlay and the taskbar).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_FileSystem",
+] }
+
+# Linux: media keys and the desktop's player widget go through MPRIS (D-Bus,
+# in pure Rust), and file dialogs through the desktop portal (no GTK).
+[target.'cfg(target_os = "linux")'.dependencies]
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+rfd = "0.18"
+
+# macOS: native file dialogs, and AppKit to place the window's traffic lights.
+[target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.18", default-features = false }
+slint = { version = "1.19", features = ["unstable-winit-030"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "NSWindow", "NSButton", "NSControl"] }
+
+[build-dependencies]
+slint-build = "1.19"
+# The app icon and version details inside the Windows executable.
+winresource = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Fast development builds: `cargo build --profile fast` -> target\fast\spotfox.exe.
+# Same optimization level as release (opt-level 3), but without LTO, with
+# parallel, incremental compilation: only what changed gets rebuilt.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+strip = false

@@ -1,0 +1,5 @@
+# Scripts run on macOS and Linux: always Unix line endings.
+*.sh text eol=lf
+*.desktop text eol=lf
+*.plist text eol=lf
+*.yml text eol=lf

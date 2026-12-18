@@ -1,0 +1,122 @@
+# Builds Spotfox for Windows, macOS and Linux.
+#
+# - Pushing a tag such as v0.2.0 builds all three and prepares a draft
+#   release with the files, to review and publish on GitHub.
+# - "Run workflow" (Actions tab) builds without releasing; the files are kept
+#   as the run's artifacts. Tick "mac_screenshot" to also launch the app on a
+#   Mac and keep a picture of its window.
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      mac_screenshot:
+        description: "Launch the app on macOS and keep a screenshot"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      # (Not actions/checkout: it can't fetch a repository using SHA-256 object
+      # ids, as this one does. A plain clone detects the format.)
+      - name: Checkout
+        shell: bash
+        run: git clone --quiet --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" .
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/Spotfox | Out-Null
+          Copy-Item target/release/spotfox.exe dist/Spotfox/Spotfox.exe
+          Copy-Item LICENSE dist/Spotfox/LICENSE.txt
+          Compress-Archive -Path dist/Spotfox/* -DestinationPath dist/Spotfox-win64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Spotfox-win64.zip
+
+  macos:
+    # Apple Silicon; the Intel half is cross-compiled on it.
+    runs-on: macos-latest
+    steps:
+      # (Not actions/checkout: it can't fetch a repository using SHA-256 object
+      # ids, as this one does. A plain clone detects the format.)
+      - name: Checkout
+        shell: bash
+        run: git clone --quiet --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" .
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: sh packaging/macos/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/Spotfox-macOS.dmg
+      - name: Screenshot
+        if: inputs.mac_screenshot
+        run: |
+          open target/macos/Spotfox.app
+          sleep 25
+          screencapture -x mac-window.png
+          log show --last 2m --predicate 'process == "spotfox"' --style compact | tail -n 40 || true
+          ls -l ~/Library/Caches/Spotfox/ 2>/dev/null && tail -n 40 ~/Library/Caches/Spotfox/spotfox.log || true
+      - uses: actions/upload-artifact@v4
+        if: inputs.mac_screenshot
+        with:
+          name: mac-screenshot
+          path: mac-window.png
+
+  linux:
+    # The oldest supported system: the AppImage then runs on newer ones too.
+    runs-on: ubuntu-22.04
+    steps:
+      # (Not actions/checkout: it can't fetch a repository using SHA-256 object
+      # ids, as this one does. A plain clone detects the format.)
+      - name: Checkout
+        shell: bash
+        run: git clone --quiet --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" .
+      - name: Libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends pkg-config libssl-dev libasound2-dev \
+            libfontconfig1-dev libfreetype-dev libxkbcommon-dev libwayland-dev libx11-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - run: sh packaging/linux/build-appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/Spotfox-x86_64.AppImage
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          name: Spotfox ${{ github.ref_name }}
+          files: |
+            dist/Spotfox-win64.zip
+            dist/Spotfox-macOS.dmg
+            dist/Spotfox-x86_64.AppImage

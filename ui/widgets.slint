@@ -1,0 +1,1681 @@
+import { AppTheme, AppState, TrackRow, CardItem, NavEntry } from "globals.slint";
+import { Scene } from "scenes.slint";
+
+// Layout
+
+// Vertically centers its content in a row (Slint layouts otherwise align
+// fixed-height elements to the top).
+export component VCenter inherits VerticalLayout {
+    alignment: center;
+    @children
+}
+
+// Scroll area with eased scrolling: the wheel moves a target and the content
+// animates to it. The overlay scrollbar shows only while scrolling or hovered.
+export component SmoothScroll inherits Rectangle {
+    in property <length> content-height;
+    // Top margin of the scrollbar (below the sheet toolbar).
+    in property <length> bar-top: 0px;
+    // Main scroll area of a page: keeps AppState.page-scroll up to date and, on
+    // each navigation (nav-seq), restores AppState.restore-scroll.
+    in property <bool> main: false;
+    out property <length> scroll-y: root.pos;
+    out property <length> max-scroll: Math.max(0px, root.content-height - root.height);
+
+    property <length> target: 0px;
+    property <length> pos: 0px;
+    property <bool> dragging: false;
+    property <bool> scrolling: false;
+    property <length> drag-start: 0px;
+    animate pos { duration: root.dragging ? 0ms : 320ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    // Position to restore once the content is tall enough (content may load
+    // after the page is shown). -1px: nothing pending.
+    property <length> wanted: -1px;
+    property <int> seq: AppState.nav-seq;
+
+    changed max-scroll => {
+        if root.wanted >= 0px {
+            root.jump(Math.min(root.wanted, root.max-scroll));
+            if root.max-scroll >= root.wanted {
+                root.wanted = -1px;
+            }
+        } else if root.target > root.max-scroll {
+            // Content shrank: clamp.
+            root.target = root.max-scroll;
+            root.pos = root.target;
+        }
+    }
+    changed target => {
+        if root.main {
+            AppState.page-scroll = root.target / 1px;
+        }
+    }
+    changed seq => {
+        if root.main {
+            root.restore(AppState.restore-scroll * 1px);
+        }
+    }
+    init => {
+        if root.main {
+            root.restore(AppState.restore-scroll * 1px);
+            AppState.page-scroll = root.target / 1px;
+        }
+    }
+
+    // Moves without the easing animation.
+    function jump(y: length) {
+        root.dragging = true;
+        root.target = Math.max(0px, y);
+        root.pos = root.target;
+        root.dragging = false;
+    }
+
+    public function reset() {
+        root.wanted = -1px;
+        root.jump(0px);
+    }
+
+    // Moves to `y` now if possible, else once the content is tall enough, unless
+    // the user scrolls first.
+    public function restore(y: length) {
+        if y <= 0px {
+            root.reset();
+        } else {
+            root.wanted = y > root.max-scroll ? y : -1px;
+            root.jump(Math.min(y, root.max-scroll));
+        }
+    }
+
+    public function scroll-by(delta: length) {
+        root.wanted = -1px;
+        root.target = Math.max(0px, Math.min(root.max-scroll, root.target + delta));
+        root.pos = root.target;
+        root.scrolling = true;
+        idle.restart();
+    }
+
+    // Give up on a pending restore after 4 s.
+    Timer {
+        interval: 4s;
+        running: root.wanted >= 0px;
+        triggered => { root.wanted = -1px; }
+    }
+
+    clip: true;
+
+    idle := Timer {
+        interval: 900ms;
+        running: false;
+        triggered => {
+            root.scrolling = false;
+            self.stop();
+        }
+    }
+
+    ta := TouchArea {
+        scroll-event(ev) => {
+            if root.max-scroll <= 0px || ev.delta-y == 0px {
+                return reject;
+            }
+            root.scroll-by(-ev.delta-y * 1.15);
+            return accept;
+        }
+
+        Rectangle {
+            y: -root.pos;
+            height: Math.max(root.height, root.content-height);
+            @children
+        }
+    }
+
+    // Scrollbar
+    if root.max-scroll > 0px: Rectangle {
+        property <length> track-h: root.height - root.bar-top - 6px;
+        property <length> thumb-h: Math.max(36px, self.track-h * root.height / root.content-height);
+        property <bool> show: root.scrolling || sb.has-hover || root.dragging;
+        x: root.width - 14px;
+        y: root.bar-top + 3px;
+        width: 14px;
+        height: self.track-h;
+
+        Rectangle {
+            x: parent.width - self.width - 3px;
+            y: (parent.track-h - self.height) * (root.pos / Math.max(1px, root.max-scroll));
+            width: sb.has-hover || root.dragging ? 8px : 5px;
+            height: parent.thumb-h;
+            border-radius: self.width / 2;
+            background: AppTheme.text.with-alpha(root.dragging ? 0.5 : (sb.has-hover ? 0.4 : 0.26));
+            opacity: parent.show ? 1 : 0;
+            animate width, background { duration: 150ms; }
+            animate opacity { duration: parent.show ? 120ms : 500ms; }
+        }
+
+        sb := TouchArea {
+            pointer-event(ev) => {
+                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                    root.wanted = -1px;
+                    root.dragging = true;
+                    root.drag-start = root.pos;
+                }
+                if ev.kind == PointerEventKind.up {
+                    root.dragging = false;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.target = Math.max(0px, Math.min(root.max-scroll,
+                        root.drag-start + (self.mouse-y - self.pressed-y) * root.max-scroll / Math.max(1px, parent.track-h - parent.thumb-h)));
+                    root.pos = root.target;
+                }
+            }
+        }
+    }
+}
+
+// Tooltip bubble (content of the native Slint Tooltip).
+export component Tip inherits Rectangle {
+    in property <string> text;
+    background: AppTheme.raised;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: AppTheme.edge;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: AppTheme.shadow-soft;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        Text {
+            text: root.text;
+            color: AppTheme.text;
+            font-size: 12px;
+            font-weight: 500;
+        }
+    }
+}
+
+// Activity indicator: eight spokes with a highlight going around.
+export component Busy inherits Rectangle {
+    in property <length> size: 22px;
+    in property <color> tint: AppTheme.text-2;
+    property <int> step: Math.mod(Math.floor(animation-tick() / 90ms), 8);
+    width: root.size;
+    height: root.size;
+    for i in 8: Rectangle {
+        property <angle> a: i * 45deg;
+        property <int> age: Math.mod(root.step - i + 8, 8);
+        x: root.size / 2 - self.width / 2 + Math.sin(self.a) * root.size * 0.34;
+        y: root.size / 2 - self.height / 2 - Math.cos(self.a) * root.size * 0.34;
+        width: Math.max(2px, root.size * 0.11);
+        height: root.size * 0.28;
+        border-radius: self.width / 2;
+        transform-rotation: self.a;
+        background: root.tint;
+        opacity: 1.0 - self.age * 0.115;
+    }
+}
+
+// Surfaces
+
+// Raised surface: dialogs, cards sitting on the canvas.
+// No `backdrop-blur`: FemtoVG ignores it but it still cuts the frame rate sixfold.
+export component Panel inherits Rectangle {
+    border-radius: 14px;
+    background: AppTheme.sheet;
+    border-width: 1px;
+    border-color: AppTheme.edge;
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 14px;
+    drop-shadow-color: AppTheme.shadow-soft;
+}
+
+// Window background: the canvas, plus glows when glow-strength > 0.
+export component Backdrop inherits Rectangle {
+    // Left and bottom edges of the opaque sheet on top; the scene skips what
+    // the sheet covers.
+    in property <length> cover-x: 100000px;
+    in property <length> cover-bottom: 0px;
+    property <color> a: AppTheme.glow-a;
+    property <color> b: AppTheme.glow-b;
+    property <float> strength: AppTheme.glow-strength * (AppTheme.dark ? 1.0 : 0.6);
+    animate a, b { duration: 900ms; easing: ease-in-out; }
+
+    background: AppTheme.canvas;
+    clip: true;
+
+    if root.strength > 0.001: Rectangle {
+        x: -root.width * 0.25;
+        y: -root.height * 0.55;
+        width: root.width * 0.95;
+        height: self.width;
+        background: @radial-gradient(circle, root.a.with-alpha(0.36 * root.strength) 0%, root.a.with-alpha(0) 68%);
+    }
+    if root.strength > 0.001: Rectangle {
+        x: root.width * 0.42;
+        y: root.height * 0.35;
+        width: root.width * 0.85;
+        height: self.width;
+        background: @radial-gradient(circle, root.b.with-alpha(0.26 * root.strength) 0%, root.b.with-alpha(0) 66%);
+    }
+
+    // Theme scene, at full strength.
+    if AppTheme.scene != "": Scene {
+        world-width: root.width;
+        world-height: root.height;
+        cover-x: root.cover-x;
+        cover-bottom: root.cover-bottom;
+    }
+}
+
+// Buttons
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 32px;
+    in property <length> icon-size: 18px;
+    in property <color> tint: AppTheme.text-2;
+    in property <color> hover-tint: AppTheme.text;
+    in property <bool> active: false;
+    in property <bool> show-dot: false;
+    // Always-visible pill (round toolbar buttons).
+    in property <bool> filled: false;
+    in property <bool> enabled: true;
+    in property <string> tooltip: "";
+    out property <bool> has-focus: fs.has-focus;
+    out property <bool> has-hover: ta.has-hover;
+    callback clicked;
+
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: ta.pressed ? AppTheme.fill-pressed
+        : (ta.has-hover ? AppTheme.fill-hover : (root.filled ? AppTheme.fill : transparent));
+    opacity: root.enabled ? 1 : 0.32;
+    animate background { duration: 140ms; easing: ease-out; }
+    animate opacity { duration: 200ms; }
+    forward-focus: fs;
+    accessible-role: button;
+    accessible-label: root.tooltip != "" ? root.tooltip : "Button";
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    img := Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: root.active ? AppTheme.accent : (ta.has-hover || fs.has-focus ? root.hover-tint : root.tint);
+        transform-scale-x: ta.pressed ? 90% : 100%;
+        transform-scale-y: self.transform-scale-x;
+        animate colorize { duration: 140ms; }
+        animate transform-scale-x { duration: 110ms; easing: ease-out; }
+    }
+
+    if root.show-dot: Rectangle {
+        y: root.height - 4px;
+        width: 3px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: AppTheme.accent;
+        opacity: root.active ? 1 : 0;
+        animate opacity { duration: 180ms; }
+    }
+
+    if fs.has-focus && root.enabled: Rectangle {
+        border-width: 2px;
+        border-color: AppTheme.focus;
+        border-radius: root.border-radius;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+
+    fs := FocusScope {
+        x: 0;
+        width: 0; // keyboard only: must not catch clicks
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (ev.text == Key.Space || ev.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.tooltip != "": Tooltip {
+        Tip { text: root.tooltip; }
+    }
+}
+
+// Play / pause button: an "ink" disc (the text color, inverted).
+export component PlayButton inherits Rectangle {
+    in property <bool> playing: false;
+    // Shows a spinning arc instead of the glyph.
+    in property <bool> loading: false;
+    in property <length> size: 40px;
+    in property <brush> fill: AppTheme.ink;
+    in property <color> glyph: AppTheme.ink-text;
+    in property <bool> shadow: false;
+    in property <bool> enabled: true;
+    in property <string> tooltip: "";
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked;
+
+    width: root.size;
+    height: root.size;
+    opacity: root.enabled ? 1 : 0.3;
+    animate opacity { duration: 200ms; }
+    forward-focus: fs;
+    accessible-role: button;
+    accessible-label: root.tooltip != "" ? root.tooltip : (root.playing ? "Pause" : "Play");
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    circle := Rectangle {
+        width: root.size;
+        height: root.size;
+        border-radius: root.size / 2;
+        background: root.fill;
+        transform-scale-x: ta.pressed ? 94% : (ta.has-hover ? 105% : 100%);
+        transform-scale-y: self.transform-scale-x;
+        drop-shadow-blur: root.shadow ? 14px : 0px;
+        drop-shadow-offset-y: root.shadow ? 4px : 0px;
+        drop-shadow-color: root.shadow ? #00000059 : transparent;
+        animate transform-scale-x { duration: 200ms; easing: cubic-bezier(0.3, 1.4, 0.6, 1); }
+
+        if !root.loading: Image {
+            source: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+            width: root.size * 0.5;
+            height: root.size * 0.5;
+            colorize: root.glyph;
+        }
+        // A track is loading: a turning arc instead of the glyph.
+        if root.loading: Path {
+            width: root.size * 0.46;
+            height: root.size * 0.46;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 12 3 A 9 9 0 1 1 3 12";
+            stroke: root.glyph;
+            stroke-width: 2.4px;
+            stroke-line-cap: round;
+            fill: transparent;
+            transform-rotation: (animation-tick() / 1ms) * 0.36deg;
+        }
+    }
+
+    if fs.has-focus: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.size + 6px;
+        height: root.size + 6px;
+        border-width: 2px;
+        border-color: AppTheme.focus;
+        border-radius: self.width / 2;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+
+    fs := FocusScope {
+        x: 0;
+        width: 0;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (ev.text == Key.Space || ev.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.tooltip != "" && root.enabled: Tooltip {
+        Tip { text: root.tooltip; }
+    }
+}
+
+// Slider (progress, volume): thin track, knob that appears on hover.
+export component Bar inherits Rectangle {
+    in property <float> value: 0;
+    in property <bool> live: false; // emits `changed` while dragging
+    // Disabled: empty track, no hover or input.
+    in property <bool> enabled: true;
+    // Adjustment on either side of a zero (a gain in dB): the track fills
+    // from its middle, which is marked.
+    in property <bool> bipolar: false;
+    // The knob stays visible, not only on hover.
+    in property <bool> knob-always: false;
+    // Follows the mouse wheel (the volume). Settings sliders say no: scrolling
+    // the page over them must scroll, not change a gain.
+    in property <bool> wheel: true;
+    callback changed(float);
+    out property <bool> dragging: ta.pressed;
+
+    property <float> drag-value: 0;
+    property <float> shown: ta.pressed ? root.drag-value : Math.max(0, Math.min(1, root.value));
+    property <bool> hot: root.enabled && (ta.has-hover || ta.pressed);
+
+    height: 18px;
+    min-width: 40px;
+
+    track := Rectangle {
+        height: 4px;
+        width: root.width;
+        border-radius: 2px;
+        background: AppTheme.fill-strong;
+
+        Rectangle {
+            x: root.bipolar ? parent.width * Math.min(0.5, root.shown) : 0;
+            width: root.bipolar ? parent.width * Math.abs(root.shown - 0.5) : Math.max(self.height, parent.width * root.shown);
+            height: parent.height;
+            border-radius: parent.border-radius;
+            visible: root.enabled;
+            background: root.hot ? AppTheme.text : AppTheme.text.with-alpha(AppTheme.dark ? 0.62 : 0.55);
+            animate background { duration: 150ms; }
+        }
+    }
+
+    // The zero of a bipolar slider.
+    if root.bipolar: Rectangle {
+        x: root.width / 2 - 1px;
+        width: 2px;
+        height: 10px;
+        border-radius: 1px;
+        background: AppTheme.text-3;
+    }
+
+    knob := Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        x: Math.max(0px, Math.min(root.width - self.width, root.width * root.shown - self.width / 2));
+        background: #ffffff;
+        border-width: AppTheme.dark ? 0px : 1px;
+        border-color: #00000024;
+        opacity: root.hot || (root.knob-always && root.enabled) ? 1 : 0;
+        transform-scale-x: root.hot ? 100% : (root.knob-always ? 85% : 60%);
+        transform-scale-y: self.transform-scale-x;
+        drop-shadow-blur: 5px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000055;
+        animate opacity { duration: 120ms; }
+        animate transform-scale-x { duration: 160ms; easing: ease-out; }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                root.drag-value = Math.max(0, Math.min(1, self.mouse-x / root.width));
+                if root.live { root.changed(root.drag-value); }
+            }
+            if ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left {
+                root.changed(root.drag-value);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.drag-value = Math.max(0, Math.min(1, self.mouse-x / root.width));
+                if root.live { root.changed(root.drag-value); }
+            }
+        }
+        scroll-event(ev) => {
+            if root.live && root.wheel {
+                root.changed(Math.max(0, Math.min(1, root.value + (ev.delta-y > 0 ? 0.05 : -0.05))));
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    callback toggled(bool);
+    width: 38px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.checked ? AppTheme.accent : AppTheme.fill-strong;
+    animate background { duration: 180ms; }
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+
+    Rectangle {
+        x: root.checked ? root.width - self.width - 2px : 2px;
+        width: ta.pressed ? 21px : 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: #ffffff;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000045;
+        animate x, width { duration: 200ms; easing: cubic-bezier(0.3, 1.3, 0.6, 1); }
+    }
+
+    // Only reports the request: assigning `checked` here would break the
+    // caller's binding to the real state.
+    ta := TouchArea {
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+// Segmented control: a pill slides under the selected segment.
+export component Segmented inherits Rectangle {
+    in property <[string]> labels;
+    in property <int> current: 0;
+    in property <length> segment-width: 84px;
+    callback selected(int);
+
+    width: root.labels.length * root.segment-width + 4px;
+    height: 30px;
+    border-radius: 9px;
+    background: AppTheme.fill;
+
+    // Pill
+    Rectangle {
+        x: 2px + Math.max(0, root.current) * root.segment-width;
+        y: 2px;
+        width: root.segment-width;
+        height: root.height - 4px;
+        border-radius: 7px;
+        background: AppTheme.dark ? AppTheme.text.with-alpha(0.13) : AppTheme.surface;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: AppTheme.selection-shadow;
+        animate x { duration: 240ms; easing: cubic-bezier(0.3, 1.2, 0.5, 1); }
+    }
+
+    for label[i] in root.labels: Rectangle {
+        x: 2px + i * root.segment-width;
+        width: root.segment-width;
+        accessible-role: button;
+        accessible-label: label;
+        accessible-checkable: true;
+        accessible-checked: i == root.current;
+        accessible-action-default => { root.selected(i); }
+        Text {
+            text: label;
+            color: i == root.current || sta.has-hover ? AppTheme.text : AppTheme.text-2;
+            font-size: 12.5px;
+            font-weight: i == root.current ? 600 : 500;
+            animate color { duration: 140ms; }
+        }
+        sta := TouchArea {
+            clicked => { root.selected(i); }
+        }
+    }
+}
+
+// Capsule button. `primary`: ink; `danger`: red; `on-media`: light glass,
+// for a button sitting on an image.
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> on-media: false;
+    // Active state of a secondary button (e.g. shuffle): accent tint.
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked;
+
+    property <color> fg: root.danger ? #ffffff
+        : (root.on-media ? (root.primary ? #111113 : #ffffff)
+        : (root.primary ? AppTheme.ink-text : (root.active ? AppTheme.accent : AppTheme.text)));
+    animate fg { duration: 140ms; }
+    property <color> base: root.danger ? AppTheme.danger
+        : (root.on-media ? (root.primary ? #ffffff : #ffffff2e)
+        : (root.primary ? AppTheme.ink : AppTheme.fill));
+    property <color> hot: root.danger ? AppTheme.danger.darker(0.12)
+        : (root.on-media ? (root.primary ? #ffffffe0 : #ffffff47)
+        : (root.primary ? AppTheme.ink.with-alpha(0.86) : AppTheme.fill-hover));
+
+    height: 32px;
+    border-radius: self.height / 2;
+    opacity: root.enabled ? 1 : 0.4;
+    background: ta.has-hover || ta.pressed ? root.hot : root.base;
+    transform-scale-x: ta.pressed ? 97% : 100%;
+    transform-scale-y: self.transform-scale-x;
+    animate background { duration: 140ms; }
+    animate transform-scale-x { duration: 110ms; }
+    animate opacity { duration: 160ms; }
+    forward-focus: fs;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: root.has-icon ? 13px : 16px;
+        padding-right: 16px;
+        spacing: 6px;
+        alignment: center;
+        if root.has-icon: VCenter {
+            Image {
+                source: root.icon;
+                width: 16px;
+                height: 16px;
+                colorize: root.fg;
+            }
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-size: 13px;
+            font-weight: 600;
+            color: root.fg;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    if fs.has-focus && root.enabled: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-width: 2px;
+        border-color: AppTheme.focus;
+        border-radius: self.height / 2;
+    }
+    fs := FocusScope {
+        x: 0;
+        width: 0;
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (ev.text == Key.Space || ev.text == Key.Return) {
+                if (root.enabled) {
+                    root.clicked();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// Artwork
+
+// Artwork: rounded corners, a 1px border (keeps light artwork crisp on a light
+// background), a fallback fill until the image arrives. Callers set drop-shadow-*.
+export component Cover inherits Rectangle {
+    in property <image> source;
+    in property <bool> round: false;
+    in property <length> radius: 8px;
+    in property <bool> liked-tile: false;
+    // Dark veil on hover.
+    in property <bool> dim: false;
+    in property <image> fallback: @image-url("icons/note.svg");
+    property <length> r: root.round ? Math.min(self.width, self.height) / 2 : root.radius;
+
+    border-radius: root.r;
+    background: root.liked-tile
+        ? @linear-gradient(155deg, AppTheme.accent.brighter(0.28) 0%, AppTheme.accent.darker(0.22) 100%)
+        : AppTheme.text.with-alpha(AppTheme.dark ? 0.07 : 0.06);
+
+    Rectangle {
+        border-radius: root.r;
+        clip: true;
+
+        if root.liked-tile: Image {
+            source: @image-url("icons/heart.svg");
+            width: parent.width * 0.42;
+            height: self.width;
+            colorize: #ffffff;
+        }
+
+        if !root.liked-tile && root.source.width == 0: Image {
+            source: root.fallback;
+            width: parent.width * 0.4;
+            height: self.width;
+            colorize: AppTheme.text-3;
+        }
+
+        if !root.liked-tile: Image {
+            source: root.source;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+            opacity: root.source.width > 0 ? 1 : 0;
+            animate opacity { duration: 280ms; }
+        }
+
+        Rectangle {
+            background: #000000;
+            opacity: root.dim ? 0.2 : 0;
+            animate opacity { duration: 160ms; }
+        }
+    }
+
+    Rectangle {
+        border-radius: root.r;
+        border-width: 1px;
+        border-color: AppTheme.dark ? #ffffff14 : #00000012;
+    }
+}
+
+// Audio spectrum of the current track (4 bands from the FFT of the decoded stream).
+export component EqBars inherits Rectangle {
+    in property <bool> active;
+    in property <color> tint: AppTheme.accent;
+    width: 14px;
+    height: 13px;
+    for i in 4: Rectangle {
+        property <float> level: i == 0 ? AppState.spec-bass
+            : (i == 1 ? AppState.spec-low-mid
+            : (i == 2 ? AppState.spec-high-mid : AppState.spec-treble));
+        x: i * 3.7px;
+        width: 2.4px;
+        border-radius: 1.2px;
+        background: root.tint;
+        height: root.active
+            ? 2px + 11px * Math.max(0, Math.min(1, self.level))
+            : 3px + Math.mod(i * 3, 4) * 2px;
+        y: root.height - self.height;
+    }
+}
+
+// Skeletons: loading placeholders with the same layout as the real content,
+// so the page doesn't jump when it arrives.
+
+// Gray element of a skeleton.
+export component Bone inherits Rectangle {
+    border-radius: 5px;
+    background: AppTheme.text.with-alpha(AppTheme.dark ? 0.09 : 0.08);
+}
+
+// Pulses the opacity of its content.
+export component Pulse inherits Rectangle {
+    opacity: 0.55 + 0.45 * Math.abs(Math.sin((animation-tick() / 1ms) * 0.11deg));
+    @children
+}
+
+// Track rows (same columns as TrackRowView).
+export component SkeletonRows inherits Pulse {
+    in property <int> rows: 5;
+    in property <bool> show-cover: true;
+    in property <bool> show-album: true;
+    height: root.rows * 52px;
+    for i in root.rows: Rectangle {
+        y: i * 52px;
+        height: 52px;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 14px;
+            Rectangle {
+                width: 24px;
+                Bone { width: 10px; height: 10px; }
+            }
+            if root.show-cover: Rectangle {
+                width: 36px;
+                Bone { width: 36px; height: 36px; border-radius: 6px; }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                Bone { x: 0; y: 13px; width: parent.width * (0.30 + Math.mod(i * 7, 5) * 0.04); height: 11px; }
+                Bone { x: 0; y: 31px; width: parent.width * (0.16 + Math.mod(i * 3, 4) * 0.03); height: 9px; }
+            }
+            if root.show-album: Rectangle {
+                width: root.width * 0.28;
+                horizontal-stretch: 0;
+                Bone { x: 0; width: parent.width * (0.45 + Math.mod(i * 5, 4) * 0.08); height: 10px; }
+            }
+            Rectangle { width: 64px; }
+            Rectangle {
+                width: 40px;
+                Bone { x: parent.width - self.width; width: 28px; height: 10px; }
+            }
+        }
+    }
+}
+
+// Row of cards (same grid as Shelf), with its section title.
+export component SkeletonShelf inherits Pulse {
+    in property <bool> round: false;
+    in property <length> min-card: 158px;
+    property <length> gap: 22px;
+    property <int> cols: Math.max(1, Math.floor((self.width + root.gap) / (root.min-card + root.gap)));
+    property <length> card-w: (self.width - (root.cols - 1) * root.gap) / root.cols;
+    height: 38px + root.card-w + 50px;
+
+    Bone { x: 0; y: 4px; width: 150px; height: 16px; }
+    for i in root.cols: Rectangle {
+        x: i * (root.card-w + root.gap);
+        y: 38px;
+        width: root.card-w;
+        height: root.card-w + 50px;
+        Bone { x: 0; y: 0; width: parent.width; height: parent.width; border-radius: root.round ? parent.width / 2 : 10px; }
+        Bone { x: root.round ? parent.width * 0.2 : 0px; y: parent.width + 13px; width: parent.width * 0.6; height: 11px; }
+        Bone { x: root.round ? parent.width * 0.3 : 0px; y: parent.width + 32px; width: parent.width * 0.4; height: 9px; }
+    }
+}
+
+// Home shortcut tiles.
+export component SkeletonTiles inherits Pulse {
+    property <int> cols: root.width > 960px ? 4 : (root.width > 620px ? 3 : 2);
+    property <length> gap: 10px;
+    property <length> tile-w: (root.width - (root.cols - 1) * root.gap) / root.cols;
+    height: 2 * 56px + root.gap;
+    for i in root.cols * 2: Bone {
+        x: Math.mod(i, root.cols) * (root.tile-w + root.gap);
+        y: Math.floor(i / root.cols) * (56px + root.gap);
+        width: root.tile-w;
+        height: 56px;
+        border-radius: 10px;
+    }
+}
+
+// Cards
+
+export component Card inherits Rectangle {
+    in property <CardItem> item;
+    callback open();
+    callback play();
+
+    property <bool> hot: ta.has-hover || card-play.has-focus;
+
+    ta := TouchArea {
+        clicked => { root.open(); }
+
+        VerticalLayout {
+            alignment: start;
+            spacing: 0px;
+
+            Rectangle {
+                height: self.width;
+                Cover {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.item.cover;
+                    round: root.item.round;
+                    radius: 10px;
+                    dim: root.hot;
+                    liked-tile: root.item.kind == "liked";
+                    fallback: root.item.kind == "artist" ? @image-url("icons/person.svg") : @image-url("icons/note.svg");
+                    drop-shadow-blur: root.hot ? 22px : 0px;
+                    drop-shadow-offset-y: root.hot ? 8px : 0px;
+                    drop-shadow-color: root.hot ? AppTheme.shadow-soft : transparent;
+                    animate drop-shadow-blur, drop-shadow-offset-y, drop-shadow-color { duration: 220ms; }
+                }
+                card-play := PlayButton {
+                    size: 40px;
+                    fill: #ffffff;
+                    glyph: #111113;
+                    shadow: true;
+                    x: root.item.round ? (parent.width - self.width) / 2 : parent.width - self.width - 10px;
+                    y: (root.item.round ? (parent.height - self.height) / 2 : parent.height - self.height - 10px)
+                        + (root.hot ? 0px : 6px);
+                    opacity: root.hot ? 1 : 0;
+                    tooltip: "Play";
+                    animate y { duration: 240ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                    animate opacity { duration: 160ms; }
+                    clicked => { root.play(); }
+                }
+            }
+
+            Rectangle { height: 10px; }
+
+            Text {
+                text: root.item.title;
+                color: AppTheme.text;
+                font-size: 13.5px;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-alignment: root.item.round ? center : left;
+            }
+            Rectangle { height: 2px; }
+            Text {
+                text: root.item.subtitle;
+                color: AppTheme.text-2;
+                font-size: 12.5px;
+                font-weight: 500;
+                overflow: elide;
+                horizontal-alignment: root.item.round ? center : left;
+            }
+        }
+    }
+}
+
+export component SectionTitle inherits Text {
+    color: AppTheme.text;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+}
+
+// Small group heading (sidebar, queue, settings).
+export component Caption inherits Text {
+    color: AppTheme.text-3;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+// Single row of cards sized to the available width. Extra cards scroll via the
+// arrows next to the title, horizontal touchpad scrolling, or Shift + wheel.
+export component Shelf inherits VerticalLayout {
+    in property <string> title;
+    in property <[CardItem]> items;
+    in property <length> min-card: 158px;
+    callback open(CardItem);
+    callback play(CardItem);
+
+    property <length> gap: 22px;
+    property <int> cols: Math.max(1, Math.floor((self.width + root.gap) / (root.min-card + root.gap)));
+    property <length> card-w: (self.width - (root.cols - 1) * root.gap) / root.cols;
+    // First visible card; brought back within bounds if the window widens.
+    property <int> first: 0;
+    property <int> max-first: Math.max(0, root.items.length - root.cols);
+    property <int> shown-first: Math.min(root.first, root.max-first);
+    property <length> offset: root.shown-first * (root.card-w + root.gap);
+    animate offset { duration: 360ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    // Accumulates small touchpad movements until they add up to a card.
+    property <length> pending: 0px;
+
+    function step(by: int) {
+        root.first = Math.max(0, Math.min(root.max-first, root.shown-first + by));
+    }
+
+    spacing: 14px;
+
+    HorizontalLayout {
+        spacing: 4px;
+        SectionTitle {
+            horizontal-stretch: 1;
+            text: root.title;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.max-first > 0: VCenter {
+            IconButton {
+                icon: @image-url("icons/chevron_left.svg");
+                size: 28px;
+                icon-size: 15px;
+                enabled: root.shown-first > 0;
+                tooltip: "Previous";
+                clicked => { root.step(-root.cols); }
+            }
+        }
+        if root.max-first > 0: VCenter {
+            IconButton {
+                icon: @image-url("icons/chevron_right.svg");
+                size: 28px;
+                icon-size: 15px;
+                enabled: root.shown-first < root.max-first;
+                tooltip: "Next";
+                clicked => { root.step(root.cols); }
+            }
+        }
+    }
+
+    Rectangle {
+        height: root.card-w + 50px;
+
+        // The clip extends vertically so the shadow of hovered cards isn't cut off.
+        Rectangle {
+            y: -14px;
+            height: parent.height + 44px;
+            clip: true;
+
+            TouchArea {
+                scroll-event(ev) => {
+                    if root.max-first == 0 {
+                        return reject;
+                    }
+                    // Horizontal gesture, or wheel with Shift.
+                    root.pending += ev.delta-x != 0px ? ev.delta-x : (ev.modifiers.shift ? ev.delta-y : 0px);
+                    if root.pending == 0px {
+                        return reject;
+                    }
+                    if Math.abs(root.pending / 1px) >= 50 {
+                        root.step(root.pending < 0px ? 1 : -1);
+                        root.pending = 0px;
+                    }
+                    return accept;
+                }
+
+                for it[i] in root.items: Card {
+                    x: i * (root.card-w + root.gap) - root.offset;
+                    y: 14px;
+                    width: root.card-w;
+                    height: root.card-w + 50px;
+                    item: it;
+                    open => { root.open(it); }
+                    play => { root.play(it); }
+                }
+            }
+        }
+    }
+}
+
+// Grid of cards over several rows.
+export component CardGrid inherits Rectangle {
+    in property <[CardItem]> items;
+    in property <length> min-card: 158px;
+    callback open(CardItem);
+    callback play(CardItem);
+
+    property <length> gap: 22px;
+    property <length> row-gap: 26px;
+    property <int> cols: Math.max(1, Math.floor((self.width + root.gap) / (root.min-card + root.gap)));
+    property <length> card-w: (self.width - (root.cols - 1) * root.gap) / root.cols;
+    property <length> card-h: root.card-w + 50px;
+    property <int> rows: Math.ceil(root.items.length / root.cols);
+
+    height: Math.max(0px, root.rows * (root.card-h + root.row-gap) - root.row-gap);
+
+    for it[i] in root.items: Card {
+        x: Math.mod(i, root.cols) * (root.card-w + root.gap);
+        y: Math.floor(i / root.cols) * (root.card-h + root.row-gap);
+        width: root.card-w;
+        height: root.card-h;
+        item: it;
+        open => { root.open(it); }
+        play => { root.play(it); }
+    }
+}
+
+export component LinkText inherits Text {
+    callback clicked;
+    in property <bool> link-enabled: true;
+    in property <color> rest: AppTheme.text-2;
+    color: lta.has-hover && root.link-enabled ? AppTheme.text : root.rest;
+    animate color { duration: 140ms; }
+    lta := TouchArea {
+        enabled: root.link-enabled;
+        mouse-cursor: root.link-enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Menus
+
+// Context menu surface (opaque: it shows on top of the page).
+export component MenuPanel inherits Rectangle {
+    background: AppTheme.raised;
+    border-radius: 11px;
+    border-width: 1px;
+    border-color: AppTheme.edge;
+    drop-shadow-blur: 32px;
+    drop-shadow-offset-y: 12px;
+    drop-shadow-color: AppTheme.shadow;
+    VerticalLayout {
+        padding: 5px;
+        spacing: 0px;
+        @children
+    }
+}
+
+export component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: true;
+    in property <bool> chevron: false;
+    in property <bool> danger: false;
+    callback clicked;
+    property <color> fg: root.danger ? AppTheme.danger : AppTheme.text;
+
+    height: 32px;
+    border-radius: 7px;
+    background: ta.pressed ? AppTheme.fill-pressed : (ta.has-hover ? AppTheme.fill-hover : transparent);
+    animate background { duration: 90ms; }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 7px;
+        spacing: 10px;
+        if root.has-icon: VCenter {
+            Image {
+                source: root.icon;
+                width: 16px;
+                height: 16px;
+                colorize: root.danger ? root.fg : AppTheme.text-2;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.fg;
+            font-size: 13px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.chevron: VCenter {
+            Image {
+                source: @image-url("icons/chevron_right.svg");
+                width: 14px;
+                height: 14px;
+                colorize: AppTheme.text-3;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Heading of a menu section ("Sort by", "View as").
+export component MenuLabel inherits Rectangle {
+    in property <string> text;
+    height: 26px;
+    Text {
+        x: 9px;
+        text: root.text;
+        color: AppTheme.text-3;
+        font-size: 11.5px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}
+
+export component MenuSeparator inherits Rectangle {
+    height: 9px;
+    Rectangle {
+        x: 9px;
+        width: parent.width - 18px;
+        height: 1px;
+        background: AppTheme.separator;
+    }
+}
+
+// Track menu. Each entry acts BEFORE calling close(): closing destroys the
+// menu content, after which `root.track` and the list item can't be read.
+export component TrackMenu inherits MenuPanel {
+    in property <TrackRow> track;
+    // The track is listed in one of the user's own playlists.
+    in property <bool> removable: false;
+    callback close();
+    in-out property <bool> pick: false;
+    property <length> list-h: Math.min(AppState.my-playlists.length * 32px, 256px);
+
+    width: 236px;
+
+    if !root.pick: VerticalLayout {
+        MenuItem {
+            text: "Add to Playlist";
+            icon: @image-url("icons/playlist_add.svg");
+            chevron: true;
+            clicked => { root.pick = true; }
+        }
+        if root.removable: MenuItem {
+            text: "Remove from This Playlist";
+            icon: @image-url("icons/remove_circle.svg");
+            clicked => {
+                AppState.remove-from-playlist(root.track.uri);
+                root.close();
+            }
+        }
+        MenuItem {
+            text: "Add to Queue";
+            icon: @image-url("icons/queue_add.svg");
+            clicked => {
+                AppState.queue-uri(root.track.uri);
+                root.close();
+            }
+        }
+        MenuItem {
+            text: "Copy Link";
+            icon: @image-url("icons/link.svg");
+            clicked => {
+                AppState.copy-link(root.track.uri);
+                root.close();
+            }
+        }
+        MenuItem {
+            text: "Save";
+            icon: @image-url("icons/download.svg");
+            clicked => {
+                AppState.save-track(
+                    root.track.uri,
+                    root.track.artists != "" ? root.track.title + " - " + root.track.artists : root.track.title
+                );
+                root.close();
+            }
+        }
+        if root.track.artist-id != "" || root.track.album-id != "": MenuSeparator { }
+        if root.track.artist-id != "": MenuItem {
+            text: "Go to Artist";
+            icon: @image-url("icons/person.svg");
+            clicked => {
+                AppState.navigate("artist", root.track.artist-id);
+                root.close();
+            }
+        }
+        if root.track.album-id != "": MenuItem {
+            text: "Go to Album";
+            icon: @image-url("icons/album.svg");
+            clicked => {
+                AppState.navigate("album", root.track.album-id);
+                root.close();
+            }
+        }
+    }
+
+    if root.pick: VerticalLayout {
+        MenuItem {
+            text: "Back";
+            icon: @image-url("icons/chevron_left.svg");
+            clicked => { root.pick = false; }
+        }
+        MenuItem {
+            text: "New Playlist";
+            icon: @image-url("icons/plus.svg");
+            clicked => {
+                AppState.open-create-playlist(root.track.uri);
+                root.close();
+            }
+        }
+        if AppState.my-playlists.length > 0: MenuSeparator { }
+        if AppState.my-playlists.length > 0: SmoothScroll {
+            height: root.list-h;
+            content-height: picks.preferred-height;
+            picks := VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                for p in AppState.my-playlists: MenuItem {
+                    text: p.title;
+                    has-icon: false;
+                    clicked => {
+                        AppState.add-to-playlist(root.track.uri, p.id);
+                        root.close();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Placeholder for missing content (load error, empty list, no results): icon,
+// title, explanation and an optional action.
+export component PageMessage inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    callback act();
+    alignment: center;
+    spacing: 0px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 56px;
+            height: 56px;
+            border-radius: 28px;
+            background: AppTheme.fill;
+            Image {
+                source: root.icon;
+                width: 26px;
+                height: 26px;
+                colorize: AppTheme.text-2;
+            }
+        }
+    }
+    Rectangle { height: 16px; }
+    Text {
+        text: root.title;
+        color: AppTheme.text;
+        font-size: 17px;
+        font-weight: 700;
+        letter-spacing: -0.2px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.text != "": Rectangle { height: 6px; }
+    if root.text != "": HorizontalLayout {
+        alignment: center;
+        Text {
+            width: Math.min(380px, root.width - 32px);
+            text: root.text;
+            color: AppTheme.text-2;
+            font-size: 13px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    if root.action != "": Rectangle { height: 18px; }
+    if root.action != "": HorizontalLayout {
+        alignment: center;
+        PillButton {
+            text: root.action;
+            clicked => { root.act(); }
+        }
+    }
+}
+
+// Tracks
+
+export component TrackRowView inherits Rectangle {
+    in property <TrackRow> track;
+    in property <bool> show-cover: true;
+    in property <bool> show-album: true;
+    in property <bool> current: false;
+    // Shows "Remove from This Playlist" in the track menu.
+    in property <bool> removable: false;
+    in property <bool> show-added: false;
+    in property <bool> show-plays: false;
+    // Compact layout: tight row, no artwork, the artist in its own column.
+    in property <bool> compact: false;
+    callback play();
+    // Narrow widths drop the date (or play count) column first, then the album.
+    // CollectionHeader must use the same thresholds and proportions.
+    property <bool> fits-extra: root.width >= 760px;
+    property <bool> fits-album: root.width >= 600px;
+
+    // Liked state from AppState.is-liked(), with an optimistic override after a
+    // click (1 = liked, 2 = not liked) until the backend bumps likes-rev or the
+    // row is recycled for another track.
+    property <int> like-override: 0;
+    property <int> like-rev: -1;
+    property <bool> liked: self.like-override != 0 && self.like-rev == AppState.likes-rev
+        ? self.like-override == 1
+        : AppState.is-liked(root.track.uri, AppState.likes-rev);
+    changed track => { self.like-override = 0; }
+
+    property <bool> hot: ta.has-hover || heart.has-focus || more.has-focus;
+
+    height: root.compact ? 34px : 52px;
+
+    // Menu position: under the "..." button, or at the pointer on right-click.
+    property <length> menu-x: root.width - 236px - 44px;
+    property <length> menu-y: root.height - 6px;
+    // Track captured when the menu opens: the row may be recycled for another
+    // track while the menu is open (list refreshed in the background).
+    property <TrackRow> menu-track;
+    function open-menu(x: length, y: length) {
+        root.menu-x = x;
+        root.menu-y = y;
+        root.menu-track = root.track;
+        menu.show();
+    }
+
+    menu := PopupWindow {
+        x: root.menu-x;
+        y: root.menu-y;
+        close-policy: close-on-click-outside;
+        TrackMenu {
+            track: root.menu-track;
+            removable: root.removable;
+            close => { menu.close(); }
+        }
+    }
+
+    // Hover background overflows 10px each side so the content stays aligned
+    // with the page margin.
+    Rectangle {
+        x: -10px;
+        width: root.width + 20px;
+        height: root.height;
+        border-radius: root.compact ? 7px : 9px;
+        background: ta.has-hover ? AppTheme.fill : transparent;
+        animate background { duration: 120ms; }
+    }
+
+    ta := TouchArea {
+        x: -10px;
+        width: root.width + 20px;
+        double-clicked => { root.play(); }
+        pointer-event(ev) => {
+            if ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down {
+                // `ta` overflows 10 px to the left of the row.
+                root.open-menu(self.mouse-x - 10px, self.mouse-y);
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 14px;
+
+            Rectangle {
+                width: 24px;
+                if !ta.has-hover && root.current: EqBars {
+                    active: AppState.np-playing;
+                }
+                if !ta.has-hover && !root.current: Text {
+                    text: root.track.number;
+                    color: AppTheme.text-3;
+                    font-size: 13px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if ta.has-hover: IconButton {
+                    icon: root.current && AppState.np-playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                    size: 26px;
+                    icon-size: 15px;
+                    tint: AppTheme.text;
+                    tooltip: root.current && AppState.np-playing ? "Pause" : "Play";
+                    clicked => {
+                        if root.current {
+                            AppState.toggle-play();
+                        } else {
+                            root.play();
+                        }
+                    }
+                }
+            }
+
+            if root.show-cover && !root.compact: Rectangle {
+                width: 36px;
+                Cover {
+                    width: 36px;
+                    height: 36px;
+                    radius: 6px;
+                    source: root.track.cover;
+                }
+            }
+
+            // Title, artist and album share the remaining space in fixed
+            // proportions (4 : 2.2 : 2.6), the title keeping the largest.
+            VerticalLayout {
+                horizontal-stretch: 4;
+                min-width: 0px;
+                preferred-width: 0px;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.track.title;
+                    color: root.current ? AppTheme.accent : AppTheme.text;
+                    font-size: root.compact ? 13px : 13.5px;
+                    font-weight: root.compact ? 500 : 600;
+                    overflow: elide;
+                }
+                if !root.compact: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    if root.track.explicit: VCenter {
+                        Rectangle {
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 3.5px;
+                            background: AppTheme.text-3;
+                            Text {
+                                text: "E";
+                                font-size: 9px;
+                                font-weight: 700;
+                                color: AppTheme.sheet;
+                            }
+                        }
+                    }
+                    LinkText {
+                        text: root.track.artists;
+                        font-size: 12.5px;
+                        font-weight: 500;
+                        overflow: elide;
+                        link-enabled: root.track.artist-id != "";
+                        clicked => { AppState.navigate("artist", root.track.artist-id); }
+                    }
+                }
+            }
+
+            // Compact: the artist has its own column.
+            if root.compact: HorizontalLayout {
+                horizontal-stretch: 2.2;
+                min-width: 0px;
+                preferred-width: 0px;
+                spacing: 6px;
+                if root.track.explicit: VCenter {
+                    Rectangle {
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 3.5px;
+                        background: AppTheme.text-3;
+                        Text {
+                            text: "E";
+                            font-size: 9px;
+                            font-weight: 700;
+                            color: AppTheme.sheet;
+                        }
+                    }
+                }
+                LinkText {
+                    horizontal-stretch: 1;
+                    text: root.track.artists;
+                    font-size: 13px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    link-enabled: root.track.artist-id != "";
+                    clicked => { AppState.navigate("artist", root.track.artist-id); }
+                }
+            }
+
+            if root.show-album && root.fits-album: LinkText {
+                horizontal-stretch: 2.6;
+                min-width: 0px;
+                preferred-width: 0px;
+                text: root.track.album;
+                font-size: 13px;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+                link-enabled: root.track.album-id != "";
+                clicked => { AppState.navigate("album", root.track.album-id); }
+            }
+
+            if root.show-plays && root.fits-extra: Text {
+                width: 120px;
+                text: root.track.plays;
+                color: AppTheme.text-2;
+                font-size: 13px;
+                font-weight: 500;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if root.show-added && root.fits-extra: Text {
+                width: 120px;
+                text: root.track.added;
+                color: AppTheme.text-2;
+                font-size: 13px;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            VCenter {
+                width: 64px;
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 2px;
+                    // Liked tracks keep a filled heart visible; the outline only shows on hover/focus.
+                    heart := IconButton {
+                        icon: root.liked ? @image-url("icons/heart.svg") : @image-url("icons/heart_outline.svg");
+                        size: 30px;
+                        icon-size: 16px;
+                        active: root.liked;
+                        tooltip: root.liked ? "Remove from Liked Songs" : "Add to Liked Songs";
+                        opacity: root.liked || root.hot ? 1 : 0;
+                        animate opacity { duration: 140ms; }
+                        clicked => {
+                            root.like-rev = AppState.likes-rev;
+                            root.like-override = root.liked ? 2 : 1;
+                            AppState.like-uri(root.track.uri);
+                        }
+                    }
+                    more := IconButton {
+                        icon: @image-url("icons/more.svg");
+                        size: 30px;
+                        icon-size: 17px;
+                        tooltip: "More";
+                        opacity: root.hot ? 1 : 0;
+                        animate opacity { duration: 140ms; }
+                        clicked => { root.open-menu(root.width - 236px - 44px, root.height - 6px); }
+                    }
+                }
+            }
+
+            Text {
+                width: 40px;
+                text: root.track.duration;
+                color: AppTheme.text-2;
+                font-size: 13px;
+                font-weight: 500;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// Page toolbar at the top of the sheet: transparent until the page scrolls,
+// then opaque with the title. Back and caption buttons are drawn by the window.
+export component StickyHeader inherits Rectangle {
+    in property <float> solidity: 0;
+    in property <string> title;
+    // Title x: clears the back button; larger when another toolbar button
+    // follows it (artist play button).
+    in property <length> title-x: 56px;
+    out property <bool> solid: root.s > 0.85;
+    property <float> s: Math.max(0, Math.min(1, root.solidity));
+    y: 0px;
+    height: 52px;
+    background: AppTheme.sheet.with-alpha(root.s);
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: AppTheme.separator;
+        opacity: root.s;
+    }
+
+    Text {
+        x: root.title-x;
+        width: parent.width - root.title-x - 150px;
+        text: root.title;
+        color: AppTheme.text;
+        font-size: 14.5px;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+        opacity: root.s > 0.85 ? 1 : 0;
+        animate opacity { duration: 200ms; }
+    }
+}

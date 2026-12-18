@@ -1,0 +1,73 @@
+// The play queue.
+
+import { AppState } from "../globals.slint";
+import {
+    TrackRowView, StickyHeader, Caption, SmoothScroll, PageMessage, SkeletonRows
+} from "../widgets.slint";
+import { Page, LargeTitle } from "common.slint";
+
+export component QueuePage inherits Rectangle {
+    sv := SmoothScroll {
+        main: true;
+        bar-top: Page.toolbar;
+        content-height: content.preferred-height;
+
+        content := VerticalLayout {
+            alignment: start;
+            width: parent.width;
+            padding: Page.margin;
+            padding-top: Page.top;
+            spacing: 6px;
+
+            LargeTitle { text: "Queue"; }
+
+            if AppState.queue-loading && AppState.queue-now.length == 0 && AppState.queue-next.length == 0: Rectangle {
+                height: 16px;
+            }
+            if AppState.queue-loading && AppState.queue-now.length == 0 && AppState.queue-next.length == 0: SkeletonRows {
+                rows: 6;
+            }
+
+            if AppState.queue-now.length > 0: Rectangle {
+                height: 44px;
+                Caption {
+                    x: 0;
+                    y: parent.height - self.height - 6px;
+                    text: "Now Playing";
+                }
+            }
+            for t[i] in AppState.queue-now: TrackRowView {
+                track: t;
+                current: true;
+            }
+
+            if AppState.queue-next.length > 0: Rectangle {
+                height: 44px;
+                Caption {
+                    x: 0;
+                    y: parent.height - self.height - 6px;
+                    text: "Next Up";
+                }
+            }
+            for t[i] in AppState.queue-next: TrackRowView {
+                track: t;
+                play => { AppState.play-in-list("queue", i); }
+            }
+
+            if !AppState.queue-loading && AppState.queue-now.length == 0 && AppState.queue-next.length == 0: Rectangle {
+                height: 300px;
+                PageMessage {
+                    width: parent.width;
+                    icon: @image-url("../icons/queue.svg");
+                    title: "Your queue is empty";
+                    text: "Play something, or right-click a song and choose Add to Queue.";
+                }
+            }
+        }
+    }
+
+    StickyHeader {
+        solidity: sv.scroll-y / 56px;
+        title: "Queue";
+    }
+}

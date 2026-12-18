@@ -1,0 +1,625 @@
+// Dialogs: keyboard shortcuts, playlist details, profile.
+
+import { AppTheme, AppState } from "../globals.slint";
+import { IconButton, PillButton, Caption, VCenter, LinkText, Toggle } from "../widgets.slint";
+import { Field } from "login.slint";
+
+// A row of the shortcuts sheet: the action, then its keys.
+component ShortcutRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <[string]> keys;
+    height: 30px;
+    spacing: 4px;
+    Text {
+        horizontal-stretch: 1;
+        text: root.label;
+        color: AppTheme.text;
+        font-size: 13px;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+    for k in root.keys: VCenter {
+        Rectangle {
+            height: 22px;
+            width: Math.max(22px, key-text.preferred-width + 12px);
+            border-radius: 5px;
+            background: AppTheme.fill-strong;
+            border-width: 1px;
+            border-color: AppTheme.edge;
+            key-text := Text {
+                text: k;
+                color: AppTheme.text;
+                font-size: 11.5px;
+                font-weight: 600;
+            }
+        }
+    }
+}
+
+// Keyboard shortcuts sheet (Ctrl+/).
+export component ShortcutsDialog inherits Rectangle {
+    property <bool> shown: AppState.still;
+    init => { root.shown = true; }
+    background: #000000.with-alpha(root.shown ? (AppTheme.dark ? 0.5 : 0.28) : 0);
+    animate background { duration: 180ms; }
+
+    TouchArea {
+        clicked => { AppState.dialog = ""; }
+        scroll-event(ev) => { return accept; }
+    }
+
+    Rectangle {
+        width: 440px;
+        height: body.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 - 20px;
+        opacity: root.shown ? 1 : 0;
+        transform-scale-x: root.shown ? 100% : 96%;
+        transform-scale-y: self.transform-scale-x;
+        animate transform-scale-x { duration: 260ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.15); }
+        animate opacity { duration: 160ms; }
+        border-radius: 14px;
+        background: AppTheme.raised;
+        border-width: 1px;
+        border-color: AppTheme.edge;
+        drop-shadow-blur: 60px;
+        drop-shadow-offset-y: 24px;
+        drop-shadow-color: AppTheme.dark ? #000000a0 : #00000040;
+        TouchArea { }
+
+        body := VerticalLayout {
+            padding: 22px;
+            padding-bottom: 18px;
+            spacing: 2px;
+            HorizontalLayout {
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Keyboard Shortcuts";
+                    color: AppTheme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    letter-spacing: -0.2px;
+                    vertical-alignment: center;
+                }
+                IconButton {
+                    icon: @image-url("../icons/close.svg");
+                    size: 26px;
+                    icon-size: 12px;
+                    tint: AppTheme.text-2;
+                    tooltip: "Close";
+                    clicked => { AppState.dialog = ""; }
+                }
+            }
+            Rectangle { height: 10px; }
+            Caption { text: "Playback"; }
+            ShortcutRow { label: "Play / pause"; keys: ["Space"]; }
+            ShortcutRow { label: "Next / previous track"; keys: [AppState.mod-key, "→", "←"]; }
+            ShortcutRow { label: "Forward / back 5 seconds"; keys: ["→", "←"]; }
+            ShortcutRow { label: "Volume up / down"; keys: [AppState.mod-key, "↑", "↓"]; }
+            ShortcutRow { label: "Like the current song"; keys: [AppState.mod-key, "L"]; }
+            Rectangle { height: 10px; }
+            Caption { text: "Navigation"; }
+            ShortcutRow { label: "Search"; keys: ["/"]; }
+            ShortcutRow { label: "Search in this playlist (or Search)"; keys: [AppState.mod-key, "F"]; }
+            ShortcutRow { label: "Back, or close a panel"; keys: ["Esc"]; }
+            ShortcutRow { label: "Show these shortcuts"; keys: [AppState.mod-key, "/"]; }
+        }
+    }
+}
+
+// Create a playlist, edit its details, or confirm its deletion.
+export component PlaylistDialog inherits Rectangle {
+    property <bool> creating: AppState.dialog == "create-playlist";
+    // Creating and editing share the same form.
+    property <bool> editing: AppState.dialog == "edit-playlist" || root.creating;
+    property <string> suggested-name: "My Playlist #" + (AppState.my-playlists.length + 1);
+    property <bool> shown: AppState.still;
+    init => { root.shown = true; }
+    // Current details come from the collection page when it shows the target
+    // playlist (opening from the sidebar navigates there and loads it).
+    property <bool> target-on-page: AppState.page == "collection" && AppState.active-id == AppState.dialog-playlist-id;
+    property <string> target-title: root.target-on-page && AppState.coll-title != "" ? AppState.coll-title : AppState.dialog-playlist-title;
+    property <string> target-description: root.target-on-page ? AppState.coll-description : AppState.dialog-playlist-description;
+    property <bool> target-loading: !root.target-on-page || AppState.coll-loading;
+
+    function submit(name: string, description: string) {
+        // Enter goes through here too: same rules as the Save button.
+        if name == "" || (!root.creating && root.target-loading) {
+            return;
+        }
+        if root.creating {
+            AppState.dialog = "";
+            AppState.create-playlist(name, description, AppState.dialog-track-uri);
+        } else {
+            AppState.save-playlist-details(AppState.dialog-playlist-id, name, description);
+        }
+    }
+
+    background: #000000.with-alpha(root.shown ? (AppTheme.dark ? 0.5 : 0.28) : 0);
+    animate background { duration: 180ms; }
+
+    // Click outside closes the dialog; wheel events don't reach the page behind.
+    TouchArea {
+        clicked => { AppState.dialog = ""; }
+        scroll-event(ev) => { return accept; }
+    }
+
+    // Escape closes the dialog, even from an input field (fields pass up keys
+    // they don't handle).
+    FocusScope {
+        focus-on-click: false;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                AppState.dialog = "";
+                return accept;
+            }
+            return reject;
+        }
+
+        panel := Rectangle {
+            width: root.editing ? 420px : 380px;
+            height: content.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2 - 20px;
+            opacity: root.shown ? 1 : 0;
+            transform-scale-x: root.shown ? 100% : 96%;
+            transform-scale-y: self.transform-scale-x;
+            animate transform-scale-x { duration: 260ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.15); }
+            animate opacity { duration: 160ms; }
+            border-radius: 14px;
+            background: AppTheme.raised;
+            border-width: 1px;
+            border-color: AppTheme.edge;
+            drop-shadow-blur: 60px;
+            drop-shadow-offset-y: 24px;
+            drop-shadow-color: AppTheme.dark ? #000000a0 : #00000040;
+
+            // Keeps clicks on the panel from closing the dialog.
+            TouchArea { }
+
+            content := VerticalLayout {
+                alignment: start;
+                padding: 22px;
+                spacing: 16px;
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: root.creating ? "New Playlist" : (root.editing ? "Edit Details" : "Delete “" + AppState.dialog-playlist-title + "”?");
+                        color: AppTheme.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                        letter-spacing: -0.2px;
+                        wrap: word-wrap;
+                    }
+                    if !root.editing: Text {
+                        text: "The playlist will be removed from your library. You can’t undo this.";
+                        color: AppTheme.text-2;
+                        font-size: 13px;
+                        font-weight: 500;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.editing: VerticalLayout {
+                    spacing: 10px;
+                    name := Field {
+                        text: root.creating ? root.suggested-name : root.target-title;
+                        placeholder: "Name";
+                        autofocus: true;
+                        accepted => { root.submit(name.text, description.text); }
+                    }
+                    description := Field {
+                        text: root.creating ? "" : root.target-description;
+                        placeholder: "Description (optional)";
+                        accepted => { root.submit(name.text, description.text); }
+                    }
+                    Rectangle { height: 2px; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        PillButton {
+                            min-width: 80px;
+                            text: "Cancel";
+                            clicked => { AppState.dialog = ""; }
+                        }
+                        PillButton {
+                            min-width: 80px;
+                            text: root.creating ? "Create" : "Save";
+                            primary: true;
+                            // No saving until the original description has arrived.
+                            enabled: name.text != "" && (root.creating || !root.target-loading);
+                            clicked => { root.submit(name.text, description.text); }
+                        }
+                    }
+                }
+
+                if !root.editing: HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    PillButton {
+                        min-width: 80px;
+                        text: "Cancel";
+                        clicked => { AppState.dialog = ""; }
+                    }
+                    PillButton {
+                        min-width: 80px;
+                        text: "Delete";
+                        danger: true;
+                        clicked => { AppState.delete-playlist(AppState.dialog-playlist-id); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Edit the Spotify profile: picture and name. Changes are a draft until Save.
+export component ProfileDialog inherits Rectangle {
+    property <bool> shown: AppState.still;
+    init => { root.shown = true; }
+    // The picture the profile will have: the chosen one, none, or the current one.
+    property <bool> has-picture: AppState.profile-picture != "removed" && AppState.profile-preview.width > 0;
+
+    function submit(name: string) {
+        if name == "" || AppState.profile-busy {
+            return;
+        }
+        AppState.save-profile(name, AppState.profile-picture);
+    }
+
+    background: #000000.with-alpha(root.shown ? (AppTheme.dark ? 0.5 : 0.28) : 0);
+    animate background { duration: 180ms; }
+
+    TouchArea {
+        clicked => {
+            if !AppState.profile-busy {
+                AppState.dialog = "";
+            }
+        }
+        scroll-event(ev) => { return accept; }
+    }
+
+    FocusScope {
+        focus-on-click: false;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                if !AppState.profile-busy {
+                    AppState.dialog = "";
+                }
+                return accept;
+            }
+            return reject;
+        }
+
+        panel := Rectangle {
+            width: 440px;
+            height: content.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2 - 20px;
+            opacity: root.shown ? 1 : 0;
+            transform-scale-x: root.shown ? 100% : 96%;
+            transform-scale-y: self.transform-scale-x;
+            animate transform-scale-x { duration: 260ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.15); }
+            animate opacity { duration: 160ms; }
+            border-radius: 14px;
+            background: AppTheme.raised;
+            border-width: 1px;
+            border-color: AppTheme.edge;
+            drop-shadow-blur: 60px;
+            drop-shadow-offset-y: 24px;
+            drop-shadow-color: AppTheme.dark ? #000000a0 : #00000040;
+
+            TouchArea { }
+
+            content := VerticalLayout {
+                alignment: start;
+                padding: 22px;
+                spacing: 18px;
+
+                Text {
+                    text: "Edit Profile";
+                    color: AppTheme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    letter-spacing: -0.2px;
+                }
+
+                HorizontalLayout {
+                    spacing: 18px;
+
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        // The picture; a click chooses another one.
+                        picture := Rectangle {
+                            width: 112px;
+                            height: 112px;
+                            border-radius: self.width / 2;
+                            background: AppTheme.fill-strong;
+                            clip: true;
+                            if !root.has-picture: Image {
+                                source: @image-url("../icons/person.svg");
+                                width: 52px;
+                                height: 52px;
+                                colorize: AppTheme.text-2;
+                            }
+                            if root.has-picture: Image {
+                                source: AppState.profile-preview;
+                                width: parent.width;
+                                height: parent.height;
+                                image-fit: cover;
+                            }
+                            Rectangle {
+                                background: #000000.with-alpha(pick.has-hover && !AppState.profile-busy ? 0.55 : 0);
+                                animate background { duration: 140ms; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 4px;
+                                    opacity: pick.has-hover && !AppState.profile-busy ? 1 : 0;
+                                    animate opacity { duration: 140ms; }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        Image {
+                                            source: @image-url("../icons/edit.svg");
+                                            width: 22px;
+                                            height: 22px;
+                                            colorize: #ffffff;
+                                        }
+                                    }
+                                    Text {
+                                        text: "Choose photo";
+                                        color: #ffffff;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+                            pick := TouchArea {
+                                enabled: !AppState.profile-busy;
+                                mouse-cursor: pointer;
+                                clicked => { AppState.pick-profile-picture(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            height: 16px;
+                            if root.has-picture: LinkText {
+                                text: "Remove photo";
+                                font-size: 12px;
+                                link-enabled: !AppState.profile-busy;
+                                clicked => { AppState.profile-picture = "removed"; }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Text {
+                            text: "Name";
+                            color: AppTheme.text-2;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                        name := Field {
+                            text: AppState.user-name;
+                            placeholder: "Add a display name";
+                            autofocus: true;
+                            accepted => { root.submit(name.text); }
+                        }
+                        Text {
+                            text: "Your name and picture are public: anyone can see them on your Spotify profile.";
+                            color: AppTheme.text-3;
+                            font-size: 11.5px;
+                            font-weight: 500;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    PillButton {
+                        min-width: 80px;
+                        text: "Cancel";
+                        enabled: !AppState.profile-busy;
+                        clicked => { AppState.dialog = ""; }
+                    }
+                    PillButton {
+                        min-width: 80px;
+                        text: AppState.profile-busy ? "Saving…" : "Save";
+                        primary: true;
+                        enabled: name.text != "" && !AppState.profile-busy;
+                        clicked => { root.submit(name.text); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// After the first sign-in, once: add Spotfox to the Start menu (app menu)
+// and the desktop. Closing it in any way counts as "Not Now".
+component ShortcutChoice inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in-out property <bool> checked;
+    in property <bool> last: false;
+    min-height: 52px;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; color: AppTheme.text; font-size: 13px; font-weight: 600; }
+            Text { text: root.description; color: AppTheme.text-2; font-size: 11.5px; font-weight: 500; wrap: word-wrap; }
+        }
+        VCenter {
+            Toggle {
+                checked <=> root.checked;
+                toggled(v) => { root.checked = v; }
+            }
+        }
+    }
+    if !root.last: Rectangle {
+        x: 14px;
+        y: parent.height - 1px;
+        width: parent.width - 28px;
+        height: 1px;
+        background: AppTheme.separator;
+    }
+}
+
+export component AddShortcutsDialog inherits Rectangle {
+    property <bool> shown: AppState.still;
+    init => {
+        root.shown = true;
+        keys.focus();
+    }
+    property <bool> windows: AppState.platform == "windows";
+    property <bool> temporary: AppState.shortcuts-location == "temporary";
+    property <bool> menu: true;
+    property <bool> desktop: false;
+
+    function later() {
+        AppState.dialog = "";
+        AppState.dismiss-shortcuts();
+    }
+
+    background: #000000.with-alpha(root.shown ? (AppTheme.dark ? 0.5 : 0.28) : 0);
+    animate background { duration: 180ms; }
+
+    TouchArea {
+        clicked => { root.later(); }
+        scroll-event(ev) => { return accept; }
+    }
+
+    keys := FocusScope {
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                root.later();
+                return accept;
+            }
+            return reject;
+        }
+
+        panel := Rectangle {
+            width: 400px;
+            height: content.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2 - 20px;
+            opacity: root.shown ? 1 : 0;
+            transform-scale-x: root.shown ? 100% : 96%;
+            transform-scale-y: self.transform-scale-x;
+            animate transform-scale-x { duration: 260ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.15); }
+            animate opacity { duration: 160ms; }
+            border-radius: 14px;
+            background: AppTheme.raised;
+            border-width: 1px;
+            border-color: AppTheme.edge;
+            drop-shadow-blur: 60px;
+            drop-shadow-offset-y: 24px;
+            drop-shadow-color: AppTheme.dark ? #000000a0 : #00000040;
+
+            TouchArea { }
+
+            content := VerticalLayout {
+                alignment: start;
+                padding: 22px;
+                spacing: 16px;
+
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+                    Image {
+                        source: @image-url("../icons/app.svg");
+                        width: 44px;
+                        height: 44px;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Text {
+                            text: "Add Spotfox to your computer?";
+                            color: AppTheme.text;
+                            font-size: 16px;
+                            font-weight: 700;
+                            letter-spacing: -0.2px;
+                        }
+                        Text {
+                            text: "Open it like any other app, without looking for its folder.";
+                            color: AppTheme.text-2;
+                            font-size: 12.5px;
+                            font-weight: 500;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if !root.temporary: Rectangle {
+                    border-radius: 10px;
+                    background: AppTheme.fill;
+                    border-width: 1px;
+                    border-color: AppTheme.edge;
+                    VerticalLayout {
+                        ShortcutChoice {
+                            title: AppState.shortcut-menu-name;
+                            description: root.windows ? "Find it from Start and the Windows search." : "Find it in your desktop's app launcher.";
+                            checked <=> root.menu;
+                        }
+                        ShortcutChoice {
+                            title: "Desktop";
+                            description: "An icon on your desktop.";
+                            checked <=> root.desktop;
+                            last: true;
+                        }
+                    }
+                }
+
+                if root.temporary: Text {
+                    text: root.windows
+                        ? "Spotfox is running from inside its zip file. Extract the zip first, for example into Documents, then open Spotfox from there."
+                        : "Spotfox is running from a temporary folder. Move it somewhere permanent first, then open it from there.";
+                    color: AppTheme.text;
+                    font-size: 12.5px;
+                    font-weight: 500;
+                    wrap: word-wrap;
+                }
+
+                if AppState.shortcuts-location == "downloads": Text {
+                    text: "Spotfox is in your Downloads folder, which often gets cleaned up. If you move it later, open it once from its new place and the shortcuts follow.";
+                    color: AppTheme.text-3;
+                    font-size: 11.5px;
+                    font-weight: 500;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    PillButton {
+                        min-width: 80px;
+                        text: root.temporary ? "OK" : "Not Now";
+                        clicked => { root.later(); }
+                    }
+                    if !root.temporary: PillButton {
+                        min-width: 80px;
+                        text: "Add";
+                        primary: true;
+                        enabled: root.menu || root.desktop;
+                        clicked => {
+                            AppState.dialog = "";
+                            AppState.set-shortcuts(root.menu, root.desktop, true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,167 @@
+// Sign-in and loading screens.
+
+import { AppTheme, AppState } from "../globals.slint";
+import { PillButton, VCenter, Busy } from "../widgets.slint";
+
+export component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> read-only: false;
+    // Takes focus when shown, text selected (ready to be retyped).
+    in property <bool> autofocus: false;
+    callback accepted();
+    callback copied();
+    init => {
+        if root.autofocus {
+            input.focus();
+            input.select-all();
+        }
+    }
+    height: 36px;
+    border-radius: 9px;
+    background: AppTheme.fill;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 8px;
+        Rectangle {
+            horizontal-stretch: 1;
+            input := TextInput {
+                width: parent.width;
+                text <=> root.text;
+                read-only: root.read-only;
+                single-line: true;
+                color: AppTheme.text;
+                font-size: 13.5px;
+                font-weight: 500;
+                vertical-alignment: center;
+                selection-background-color: AppTheme.accent.with-alpha(0.35);
+                selection-foreground-color: AppTheme.text;
+                accepted => { root.accepted(); }
+            }
+            if input.text == "": Text {
+                x: 0;
+                text: root.placeholder;
+                color: AppTheme.text-3;
+                font-size: 13.5px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+        }
+        if root.read-only: VCenter {
+            PillButton {
+                height: 28px;
+                text: "Copy";
+                clicked => {
+                    input.select-all();
+                    input.copy();
+                    input.clear-selection();
+                    root.copied();
+                }
+            }
+        }
+    }
+    if input.has-focus && !root.read-only: Rectangle {
+        border-radius: root.border-radius;
+        border-width: 2px;
+        border-color: AppTheme.focus;
+    }
+}
+
+export component LoginPage inherits Rectangle {
+    VerticalLayout {
+        alignment: center;
+        spacing: 0px;
+
+        HorizontalLayout {
+            alignment: center;
+            logo := Image {
+                source: @image-url("../icons/app.svg");
+                width: 88px;
+                height: 88px;
+                property <bool> grown: AppState.still;
+                transform-scale-x: self.grown ? 100% : 80%;
+                transform-scale-y: self.transform-scale-x;
+                opacity: self.grown ? 1 : 0;
+                animate transform-scale-x { duration: 600ms; easing: cubic-bezier(0.3, 1.4, 0.6, 1); }
+                animate opacity { duration: 400ms; }
+                init => { self.grown = true; }
+            }
+        }
+        Rectangle { height: 22px; }
+        Text {
+            text: "Spotfox";
+            color: AppTheme.text;
+            font-size: 34px;
+            font-weight: 700;
+            letter-spacing: -1px;
+            horizontal-alignment: center;
+        }
+        Rectangle { height: 6px; }
+        Text {
+            text: "Your music, lighter and lovelier.";
+            color: AppTheme.text-2;
+            font-size: 15px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+        Rectangle { height: 30px; }
+        HorizontalLayout {
+            alignment: center;
+            PillButton {
+                width: 260px;
+                height: 42px;
+                primary: true;
+                enabled: !AppState.login-busy;
+                text: AppState.login-busy ? "Signing In…" : "Sign In with Spotify";
+                clicked => { AppState.login(); }
+            }
+        }
+        Rectangle { height: 16px; }
+        if AppState.login-status != "": Text {
+            text: AppState.login-status;
+            color: AppTheme.text-2;
+            font-size: 13px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Rectangle { height: 6px; }
+        Text {
+            text: "Sign in with your Spotify account. Sign-in opens in your browser.";
+            color: AppTheme.text-3;
+            font-size: 12px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component LoadingPage inherits Rectangle {
+    VerticalLayout {
+        alignment: center;
+        spacing: 22px;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("../icons/app.svg");
+                width: 72px;
+                height: 72px;
+                // Logo pulses while loading.
+                transform-scale-x: 100% + 4% * Math.sin((animation-tick() / 1ms) * 0.2deg);
+                transform-scale-y: self.transform-scale-x;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            Busy { }
+        }
+        Text {
+            text: AppState.login-status;
+            color: AppTheme.text-2;
+            font-size: 13px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+    }
+}

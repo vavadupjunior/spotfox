@@ -1,0 +1,288 @@
+// An artist: banner, popular tracks, releases.
+
+import { AppTheme, AppState, Chrome } from "../globals.slint";
+import {
+    Shelf, CardGrid, TrackRowView, StickyHeader, PillButton, SectionTitle, LinkText, SmoothScroll,
+    SkeletonRows, SkeletonShelf
+} from "../widgets.slint";
+import { Page } from "common.slint";
+
+export component ArtistPage inherits Rectangle {
+    property <color> tint: AppState.artist-color;
+    animate tint { duration: 600ms; }
+    property <bool> playing-here: AppState.np-playing && AppState.np-context-uri == AppState.artist-uri && AppState.artist-uri != "";
+    // Five popular tracks, ten on request.
+    property <bool> all-tracks: Chrome.artist-all-tracks;
+    property <int> shown-tracks: root.all-tracks ? AppState.artist-tracks.length : Math.min(5, AppState.artist-tracks.length);
+    property <bool> full-bio: Chrome.artist-full-bio;
+    // Expansions persist while the artist stays the same (see Chrome).
+    property <string> uri: AppState.artist-uri;
+    function same-artist() {
+        if Chrome.artist-for != root.uri {
+            Chrome.artist-for = root.uri;
+            Chrome.artist-all-tracks = false;
+            Chrome.artist-full-bio = false;
+        }
+    }
+    changed uri => { root.same-artist(); }
+    // Once the banner has scrolled past, the window shows a play button in the toolbar.
+    property <bool> past-banner: header.solid;
+    changed past-banner => { Chrome.artist-play = root.past-banner; }
+    init => {
+        Chrome.artist-play = false;
+        root.same-artist();
+    }
+
+    sv := SmoothScroll {
+        main: true;
+        bar-top: Page.toolbar;
+        content-height: content.preferred-height;
+
+        content := VerticalLayout {
+            alignment: start;
+            width: parent.width;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 60px;
+            padding-bottom: Page.margin;
+            spacing: 30px;
+
+            // Banner
+            Rectangle {
+                height: 304px;
+                border-radius: 16px;
+                background: root.tint;
+
+                Rectangle {
+                    border-radius: parent.border-radius;
+                    clip: true;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: AppState.artist-image;
+                        image-fit: cover;
+                    }
+                    Rectangle {
+                        background: @linear-gradient(180deg, #00000000 20%, #00000066 62%, #000000bf 100%);
+                    }
+                }
+
+                VerticalLayout {
+                    padding: 28px;
+                    padding-bottom: 26px;
+                    alignment: end;
+                    spacing: 4px;
+                    Text {
+                        text: "Artist";
+                        color: #ffffffcc;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: AppState.artist-name;
+                        color: #ffffff;
+                        font-size: AppState.artist-name.character-count > 22 ? 40px : 54px;
+                        font-weight: 700;
+                        letter-spacing: -1.6px;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: AppState.artist-meta;
+                        color: #ffffffd9;
+                        font-size: 13.5px;
+                        font-weight: 500;
+                        overflow: elide;
+                    }
+                    Rectangle { height: 14px; }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 10px;
+                        PillButton {
+                            height: 36px;
+                            min-width: 104px;
+                            primary: true;
+                            on-media: true;
+                            has-icon: true;
+                            icon: root.playing-here ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
+                            text: root.playing-here ? "Pause" : "Play";
+                            clicked => {
+                                if AppState.np-context-uri == AppState.artist-uri && AppState.artist-uri != "" {
+                                    AppState.toggle-play();
+                                } else {
+                                    AppState.play-item(AppState.artist-uri);
+                                }
+                            }
+                        }
+                        PillButton {
+                            height: 36px;
+                            min-width: 104px;
+                            on-media: true;
+                            has-icon: true;
+                            icon: @image-url("../icons/shuffle.svg");
+                            text: AppState.np-shuffle ? "Shuffle: On" : "Shuffle";
+                            clicked => { AppState.toggle-shuffle(); }
+                        }
+                        if AppState.artist-uri != "": PillButton {
+                            height: 36px;
+                            on-media: true;
+                            has-icon: true;
+                            icon: AppState.artist-following ? @image-url("../icons/check.svg") : @image-url("../icons/plus.svg");
+                            text: AppState.artist-following ? "Following" : "Follow";
+                            clicked => { AppState.toggle-follow-artist(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: parent.border-radius;
+                    border-width: 1px;
+                    border-color: #ffffff14;
+                }
+            }
+
+            if AppState.artist-tracks.length > 0: VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 8px;
+                SectionTitle { text: "Popular"; }
+                VerticalLayout {
+                    for t[i] in AppState.artist-tracks: TrackRowView {
+                        visible: i < root.shown-tracks;
+                        height: i < root.shown-tracks ? 52px : 0px;
+                        track: t;
+                        show-album: false;
+                        show-plays: true;
+                        current: t.uri == AppState.np-uri;
+                        play => { AppState.play-in-list("artist", i); }
+                    }
+                }
+                if AppState.artist-tracks.length > 5: HorizontalLayout {
+                    alignment: start;
+                    padding-left: 10px;
+                    padding-top: 2px;
+                    LinkText {
+                        text: root.all-tracks ? "Show Less" : "Show More";
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        clicked => { Chrome.artist-all-tracks = !Chrome.artist-all-tracks; }
+                    }
+                }
+            }
+
+            if AppState.artist-loading && AppState.artist-tracks.length == 0: Rectangle {
+                height: sk-rows.height;
+                sk-rows := SkeletonRows {
+                    x: 8px;
+                    y: 0;
+                    width: parent.width - 16px;
+                }
+            }
+            if AppState.artist-loading && AppState.artist-albums.length == 0: Rectangle {
+                height: sk-shelf.height;
+                sk-shelf := SkeletonShelf {
+                    x: 8px;
+                    y: 0;
+                    width: parent.width - 16px;
+                }
+            }
+
+            if AppState.artist-albums.length > 0: VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 14px;
+                SectionTitle { text: "Albums"; }
+                CardGrid {
+                    items: AppState.artist-albums;
+                    open(it) => { AppState.navigate(it.kind, it.id); }
+                    play(it) => { AppState.play-item(it.uri); }
+                }
+            }
+
+            if AppState.artist-singles.length > 0: VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 14px;
+                SectionTitle { text: "Singles & EPs"; }
+                CardGrid {
+                    items: AppState.artist-singles;
+                    open(it) => { AppState.navigate(it.kind, it.id); }
+                    play(it) => { AppState.play-item(it.uri); }
+                }
+            }
+
+            if AppState.artist-related.length > 0: VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Shelf {
+                    title: "Fans Also Like";
+                    items: AppState.artist-related;
+                    open(it) => { AppState.navigate(it.kind, it.id); }
+                    play(it) => { AppState.play-item(it.uri); }
+                }
+            }
+
+            if AppState.artist-bio != "": VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 14px;
+                SectionTitle { text: "About"; }
+                bio-box := Rectangle {
+                    // Caps the paragraph width for readability.
+                    property <length> column: Math.min(self.width, 760px);
+                    // Collapsed height: four lines at 13.5px.
+                    property <length> folded: measure.preferred-height > 0px ? 66px : 0px;
+                    // `measure` is an invisible copy of the full text: "Show More"
+                    // appears only if it overflows four lines.
+                    property <bool> overflows: measure.preferred-height > self.folded + 2px;
+                    height: about.preferred-height;
+                    measure := Text {
+                        x: 0px;
+                        y: 0px;
+                        width: bio-box.column;
+                        text: AppState.artist-bio;
+                        font-size: 13.5px;
+                        font-weight: 500;
+                        wrap: word-wrap;
+                        opacity: 0;
+                    }
+                    about := VerticalLayout {
+                        x: 0px;
+                        width: bio-box.column;
+                        spacing: 10px;
+                        // Clipping container: a Text can't limit its own height.
+                        Rectangle {
+                            height: root.full-bio || !bio-box.overflows ? measure.preferred-height : bio-box.folded;
+                            clip: true;
+                            Text {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                text: AppState.artist-bio;
+                                color: AppTheme.text-2;
+                                font-size: 13.5px;
+                                font-weight: 500;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if bio-box.overflows: HorizontalLayout {
+                            alignment: start;
+                            LinkText {
+                                text: root.full-bio ? "Show Less" : "Show More";
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                clicked => { Chrome.artist-full-bio = !Chrome.artist-full-bio; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    header := StickyHeader {
+        solidity: (sv.scroll-y - 220px) / 60px;
+        title: AppState.artist-name;
+        // Clears the window's back and play buttons.
+        title-x: 94px;
+    }
+}

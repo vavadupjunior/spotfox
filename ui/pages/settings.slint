@@ -1,0 +1,913 @@
+// Settings: account, appearance, audio, equalizer.
+
+import { AppTheme, AppState, ThemeInfo } from "../globals.slint";
+import { SceneHint } from "../scenes.slint";
+import {
+    StickyHeader, Toggle, PillButton, Bar, LinkText, VCenter, SmoothScroll, MenuPanel, MenuItem
+} from "../widgets.slint";
+import { Page, LargeTitle } from "common.slint";
+
+// Theme thumbnail: a miniature window (canvas, sheet, player).
+component ThemeCard inherits Rectangle {
+    in property <ThemeInfo> info;
+    in property <bool> selected;
+    in property <length> card-height: 100px;
+    height: root.card-height + 26px;
+    accessible-role: button;
+    accessible-label: root.info.name;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { AppState.set-theme(root.info.name); }
+
+    // Selection ring, 4px outside the thumbnail.
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: root.width + 8px;
+        height: root.card-height + 8px;
+        border-radius: 13px;
+        border-width: 2px;
+        border-color: root.selected ? AppTheme.accent : (ta.has-hover ? AppTheme.fill-strong : transparent);
+        animate border-color { duration: 140ms; }
+    }
+
+    Rectangle {
+        y: 0px;
+        height: root.card-height;
+        border-radius: 9px;
+        background: root.info.canvas;
+
+        Rectangle {
+            border-radius: parent.border-radius;
+            clip: true;
+
+            // Valley theme: its landscape image behind the miniature window.
+            if root.info.scene == "valley": Image {
+                source: @image-url("../scenes/valley_canvas.svg");
+                width: parent.width;
+                height: parent.height;
+                image-fit: cover;
+                horizontal-alignment: left;
+                vertical-alignment: bottom;
+            }
+
+            // Sidebar
+            Rectangle { x: 9px; y: 10px; width: parent.width * 0.2; height: 6px; border-radius: 3px; background: root.info.text.with-alpha(0.16); }
+            Rectangle { x: 9px; y: 24px; width: parent.width * 0.17; height: 4px; border-radius: 2px; background: root.info.text.with-alpha(0.7); }
+            Rectangle { x: 9px; y: 34px; width: parent.width * 0.13; height: 4px; border-radius: 2px; background: root.info.text.with-alpha(0.3); }
+            Rectangle { x: 9px; y: 44px; width: parent.width * 0.15; height: 4px; border-radius: 2px; background: root.info.text.with-alpha(0.3); }
+
+            // Sheet
+            Rectangle {
+                x: parent.width * 0.3;
+                y: 6px;
+                width: parent.width * 0.7 - 6px;
+                height: parent.height - 26px;
+                border-radius: 5px;
+                background: root.info.scene == "valley" ? root.info.bg.with-alpha(0.45) : root.info.bg;
+                border-width: 1px;
+                border-color: root.info.text.with-alpha(0.08);
+                Rectangle { x: 9px; y: 10px; width: parent.width * 0.42; height: 5px; border-radius: 2.5px; background: root.info.text.with-alpha(0.85); }
+                for i in 3: Rectangle {
+                    x: 9px + i * (parent.width - 12px) / 3;
+                    y: 24px;
+                    width: (parent.width - 12px) / 3 - 6px;
+                    height: Math.min(self.width, parent.height - 32px);
+                    border-radius: 3px;
+                    background: i == 0 ? root.info.accent : root.info.text.with-alpha(0.13);
+                }
+            }
+
+            // Player
+            Rectangle { x: parent.width / 2 - 4px; y: parent.height - 14px; width: 8px; height: 8px; border-radius: 4px; background: root.info.text; }
+            Rectangle {
+                x: parent.width * 0.3;
+                y: parent.height - 5px;
+                width: parent.width * 0.4;
+                height: 2px;
+                border-radius: 1px;
+                background: root.info.text.with-alpha(0.2);
+                Rectangle { x: 0; width: parent.width * 0.45; height: parent.height; border-radius: 1px; background: root.info.text.with-alpha(0.7); }
+            }
+
+            // Static scene hint (the valley uses its image instead).
+            if root.info.scene != "" && root.info.scene != "valley": SceneHint {
+                scene: root.info.scene;
+                accent: root.info.accent;
+                ink: root.info.text;
+            }
+        }
+
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: 1px;
+            border-color: root.info.dark ? #ffffff1f : #0000001f;
+        }
+    }
+
+    // Name, with a sparkle for themes that have a scene.
+    HorizontalLayout {
+        x: 0px;
+        y: root.card-height + 8px;
+        width: root.width;
+        height: 16px;
+        alignment: center;
+        spacing: 4px;
+        if root.info.scene != "": VCenter {
+            Image {
+                source: @image-url("../icons/sparkle.svg");
+                width: 10px;
+                height: 10px;
+                colorize: root.selected ? AppTheme.accent : AppTheme.text-3;
+            }
+        }
+        Text {
+            text: root.info.name;
+            color: root.selected ? AppTheme.text : AppTheme.text-2;
+            font-size: 12px;
+            font-weight: root.selected ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { AppState.set-theme(root.info.name); }
+    }
+}
+
+// Settings group, macOS System Settings style: rows on a shared framed
+// background, separated by hairlines.
+component Group inherits Rectangle {
+    border-radius: 10px;
+    background: AppTheme.fill;
+    border-width: 1px;
+    border-color: AppTheme.edge;
+    VerticalLayout {
+        @children
+    }
+}
+
+// Section: title, then its group and an optional note.
+component SettingsSection inherits VerticalLayout {
+    in property <string> title;
+    spacing: 8px;
+    Text {
+        text: root.title;
+        color: AppTheme.text;
+        font-size: 13px;
+        font-weight: 600;
+    }
+    @children
+}
+
+// Small footnote below a group.
+component SettingsNote inherits HorizontalLayout {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    padding-left: 2px;
+    spacing: 5px;
+    alignment: start;
+    if root.has-icon: VCenter {
+        Image { source: root.icon; width: 11px; height: 11px; colorize: AppTheme.text-3; }
+    }
+    Text {
+        text: root.text;
+        color: AppTheme.text-3;
+        font-size: 11.5px;
+        font-weight: 500;
+        wrap: word-wrap;
+    }
+}
+
+// Photo of the signed-in account, or a neutral silhouette.
+component SettingsAvatar inherits Rectangle {
+    in property <length> size: 40px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: AppTheme.fill-strong;
+    clip: true;
+    if AppState.user-image.width == 0: Image {
+        source: @image-url("../icons/person.svg");
+        width: root.size * 0.52;
+        height: self.width;
+        colorize: AppTheme.text-2;
+    }
+    if AppState.user-image.width > 0: Image {
+        source: AppState.user-image;
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+    }
+}
+
+// Row: label and optional description on the left, control on the right.
+component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    // Last row of the group: no hairline below.
+    in property <bool> last: false;
+    // Profile row: the account avatar before the label.
+    in property <bool> avatar: false;
+    property <length> lead: root.avatar ? 36px + 12px : 0px;
+    min-height: root.avatar ? 60px : (root.description != "" ? 52px : 42px);
+    if root.avatar: SettingsAvatar { x: 14px; size: 36px; }
+    HorizontalLayout {
+        padding-top: 9px;
+        padding-bottom: 9px;
+        padding-left: 14px + root.lead;
+        padding-right: 12px;
+        spacing: 20px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; color: AppTheme.text; font-size: 13px; font-weight: 500; overflow: elide; }
+            if root.description != "": Text { text: root.description; color: AppTheme.text-2; font-size: 11.5px; font-weight: 500; wrap: word-wrap; }
+        }
+        VCenter {
+            @children
+        }
+    }
+    if !root.last: Rectangle {
+        x: 14px;
+        y: parent.height - 1px;
+        width: parent.width - 28px;
+        height: 1px;
+        background: AppTheme.separator;
+    }
+}
+
+// Pop-up button: the selected value and its chevrons.
+component PopUpButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 26px;
+    width: Math.max(160px, label.preferred-width + 46px);
+    border-radius: 7px;
+    background: ta.pressed
+        ? (AppTheme.dark ? AppTheme.text.with-alpha(0.17) : AppTheme.fill-hover)
+        : (AppTheme.dark ? (ta.has-hover ? AppTheme.text.with-alpha(0.14) : AppTheme.text.with-alpha(0.10)) : AppTheme.surface);
+    border-width: 1px;
+    border-color: AppTheme.dark ? transparent : AppTheme.edge;
+    drop-shadow-blur: AppTheme.dark ? 0px : 3px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: AppTheme.selection-shadow;
+    animate background { duration: 120ms; }
+    accessible-role: combobox;
+    accessible-value: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    label := Text {
+        x: 10px;
+        width: parent.width - 34px;
+        text: root.text;
+        color: AppTheme.text;
+        font-size: 12.5px;
+        font-weight: 500;
+        overflow: elide;
+    }
+    // Up/down chevrons, like a macOS menu.
+    Image {
+        x: parent.width - 20px;
+        y: parent.height / 2 - 8px;
+        width: 9px;
+        height: 9px;
+        source: @image-url("../icons/chevron_down.svg");
+        colorize: AppTheme.text-2;
+        transform-rotation: 180deg;
+    }
+    Image {
+        x: parent.width - 20px;
+        y: parent.height / 2 - 1px;
+        width: 9px;
+        height: 9px;
+        source: @image-url("../icons/chevron_down.svg");
+        colorize: AppTheme.text-2;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// 6-band equalizer curve: one draggable point per band on its rail, the
+// smoothed curve connecting them, and the value shown while adjusting.
+component EqualizerGraph inherits Rectangle {
+    in property <bool> enabled: true;
+    callback changed(int, float);
+    property <length> pad-left: 30px;
+    property <length> pad-right: 6px;
+    property <length> pad-top: 30px;
+    property <length> plot-h: 148px;
+    property <length> plot-w: root.width - root.pad-left - root.pad-right;
+    property <float> gw: root.plot-w / 1px;
+    property <float> gh: root.plot-h / 1px;
+    property <float> inset: 26.0;
+    property <float> step: (self.gw - 2.0 * self.inset) / 5.0;
+    property <float> usable: self.gh / 2.0 - 7.0;
+    property <int> active-band: -1;
+    property <int> hover-band: ta.has-hover || ta.pressed
+        ? (root.active-band >= 0 ? root.active-band : root.nearest-band(ta.mouse-x / 1px))
+        : -1;
+    property <[string]> band-labels: ["60 Hz", "150 Hz", "400 Hz", "1 kHz", "2.4 kHz", "15 kHz"];
+    height: root.pad-top + root.plot-h + 28px;
+    opacity: root.enabled ? 1.0 : 0.45;
+    animate opacity { duration: 180ms; }
+
+    pure function gain-at(i: int) -> float {
+        return i == 0 ? AppState.eq-band-0
+            : (i == 1 ? AppState.eq-band-1
+            : (i == 2 ? AppState.eq-band-2
+            : (i == 3 ? AppState.eq-band-3
+            : (i == 4 ? AppState.eq-band-4 : AppState.eq-band-5))));
+    }
+    pure function x-at(i: int) -> float {
+        return root.inset + i * root.step;
+    }
+    pure function y-at(g: float) -> float {
+        let c = Math.max(-12.0, Math.min(12.0, g));
+        return root.gh / 2.0 - (c / 12.0) * root.usable;
+    }
+    pure function db-text(g: float) -> string {
+        return (g > 0 ? "+" : "") + g + " dB";
+    }
+    pure function curve-commands() -> string {
+        let x0 = root.x-at(0);
+        let y0 = root.y-at(root.gain-at(0));
+        let x1 = root.x-at(1);
+        let y1 = root.y-at(root.gain-at(1));
+        let x2 = root.x-at(2);
+        let y2 = root.y-at(root.gain-at(2));
+        let x3 = root.x-at(3);
+        let y3 = root.y-at(root.gain-at(3));
+        let x4 = root.x-at(4);
+        let y4 = root.y-at(root.gain-at(4));
+        let x5 = root.x-at(5);
+        let y5 = root.y-at(root.gain-at(5));
+        return "M 0 " + y0 + " L " + x0 + " " + y0
+            + " C " + (x0 + x1) / 2.0 + " " + y0 + " " + (x0 + x1) / 2.0 + " " + y1 + " " + x1 + " " + y1
+            + " C " + (x1 + x2) / 2.0 + " " + y1 + " " + (x1 + x2) / 2.0 + " " + y2 + " " + x2 + " " + y2
+            + " C " + (x2 + x3) / 2.0 + " " + y2 + " " + (x2 + x3) / 2.0 + " " + y3 + " " + x3 + " " + y3
+            + " C " + (x3 + x4) / 2.0 + " " + y3 + " " + (x3 + x4) / 2.0 + " " + y4 + " " + x4 + " " + y4
+            + " C " + (x4 + x5) / 2.0 + " " + y4 + " " + (x4 + x5) / 2.0 + " " + y5 + " " + x5 + " " + y5
+            + " L " + root.gw + " " + y5;
+    }
+    // Area between the curve and the 0 dB line.
+    pure function area-commands() -> string {
+        return root.curve-commands() + " L " + root.gw + " " + root.gh / 2.0 + " L 0 " + root.gh / 2.0 + " Z";
+    }
+    pure function nearest-band(x: float) -> int {
+        let idx = Math.round((x - root.inset) / root.step);
+        return Math.max(0, Math.min(5, idx));
+    }
+    pure function gain-for-y(y: float) -> float {
+        let n = (root.gh / 2.0 - y) / root.usable;
+        return Math.round(Math.max(-12.0, Math.min(12.0, n * 12.0)) * 2.0) / 2.0;
+    }
+    property <string> curve: root.curve-commands();
+    property <string> area: root.area-commands();
+
+    // Guides: +12, +6, 0, -6, -12 dB.
+    for i in 5: Rectangle {
+        property <float> db: 12.0 - 6.0 * i;
+        x: root.pad-left;
+        y: root.pad-top + root.y-at(self.db) * 1px;
+        width: root.plot-w;
+        height: 1px;
+        background: self.db == 0 ? AppTheme.separator.with-alpha(1.0) : AppTheme.separator.with-alpha(0.45);
+        Text {
+            x: -root.pad-left;
+            y: -7px;
+            width: root.pad-left - 8px;
+            height: 14px;
+            text: parent.db > 0 ? "+" + parent.db : "" + parent.db;
+            color: AppTheme.text-3;
+            font-size: 10.5px;
+            font-weight: 500;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+
+    // Rail of each band.
+    for i in 6: Rectangle {
+        x: root.pad-left + root.x-at(i) * 1px - 1.5px;
+        y: root.pad-top + root.y-at(12.0) * 1px;
+        width: 3px;
+        height: root.usable * 2px;
+        border-radius: 1.5px;
+        background: i == root.hover-band && root.enabled ? AppTheme.fill-pressed : AppTheme.fill;
+        animate background { duration: 120ms; }
+    }
+
+    Path {
+        x: root.pad-left;
+        y: root.pad-top;
+        width: root.plot-w;
+        height: root.plot-h;
+        viewbox-width: root.gw;
+        viewbox-height: root.gh;
+        commands: root.area;
+        fill: AppTheme.accent.with-alpha(root.enabled ? 0.16 : 0.08);
+        stroke-width: 0px;
+    }
+    Path {
+        x: root.pad-left;
+        y: root.pad-top;
+        width: root.plot-w;
+        height: root.plot-h;
+        viewbox-width: root.gw;
+        viewbox-height: root.gh;
+        commands: root.curve;
+        fill: transparent;
+        stroke: root.enabled ? AppTheme.accent : AppTheme.text-3;
+        stroke-width: 2px;
+    }
+
+    ta := TouchArea {
+        x: root.pad-left;
+        y: root.pad-top - 8px;
+        width: root.plot-w;
+        height: root.plot-h + 16px;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                let idx = root.nearest-band(self.mouse-x / 1px);
+                root.active-band = idx;
+                root.changed(idx, root.gain-for-y((self.mouse-y - 8px) / 1px));
+            }
+            if (ev.kind == PointerEventKind.up) {
+                root.active-band = -1;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                let idx = root.active-band >= 0 ? root.active-band : root.nearest-band(self.mouse-x / 1px);
+                root.changed(idx, root.gain-for-y((self.mouse-y - 8px) / 1px));
+            }
+        }
+        double-clicked => {
+            root.changed(root.nearest-band(self.mouse-x / 1px), 0.0);
+        }
+        // The wheel scrolls the page even over the curve, so scrolling past it
+        // never changes a gain.
+    }
+
+    for i in 6: Rectangle {
+        property <bool> hot: root.enabled && i == root.hover-band;
+        x: root.pad-left + (root.x-at(i) - 7.0) * 1px;
+        y: root.pad-top + (root.y-at(root.gain-at(i)) - 7.0) * 1px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.enabled ? #ffffff : AppTheme.text-3;
+        border-width: self.hot ? 3px : (AppTheme.dark ? 0px : 1px);
+        border-color: self.hot ? AppTheme.accent : #00000024;
+        drop-shadow-blur: root.enabled ? 4px : 0px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000055;
+        animate border-width { duration: 120ms; }
+    }
+
+    // Value of the band being adjusted.
+    if root.active-band >= 0 && ta.pressed: Rectangle {
+        property <float> g: root.gain-at(root.active-band);
+        width: bubble.preferred-width + 14px;
+        height: 20px;
+        x: root.pad-left + root.x-at(root.active-band) * 1px - self.width / 2;
+        y: root.pad-top + (root.y-at(self.g) - 7.0) * 1px - 26px;
+        border-radius: 6px;
+        background: AppTheme.raised;
+        border-width: 1px;
+        border-color: AppTheme.edge;
+        drop-shadow-blur: 8px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: AppTheme.shadow-soft;
+        bubble := Text {
+            text: root.db-text(parent.g);
+            color: AppTheme.text;
+            font-size: 11px;
+            font-weight: 600;
+        }
+    }
+
+    for i in 6: Text {
+        x: root.pad-left + (root.x-at(i) - 36.0) * 1px;
+        y: root.pad-top + root.plot-h + 10px;
+        width: 72px;
+        text: root.band-labels[i];
+        color: i == root.hover-band && root.enabled ? AppTheme.text-2 : AppTheme.text-3;
+        font-size: 11px;
+        font-weight: 500;
+        horizontal-alignment: center;
+    }
+}
+
+// Equalizer group: on/off, preset, preamp and curve.
+component EqualizerGroup inherits Rectangle {
+    // Presets in two columns so the menu fits below the button without scrolling.
+    property <[{id: string, label: string}]> presets-left: [
+        { id: "flat", label: "No adjustment" },
+        { id: "acoustic", label: "Acoustic" },
+        { id: "bass_booster", label: "Bass booster" },
+        { id: "bass_reducer", label: "Bass reducer" },
+        { id: "classical", label: "Classical" },
+        { id: "dance", label: "Dance" },
+        { id: "deep", label: "Deep" },
+        { id: "electronic", label: "Electronic" },
+        { id: "hip_hop", label: "Hip-hop" },
+        { id: "jazz", label: "Jazz" },
+    ];
+    property <[{id: string, label: string}]> presets-right: [
+        { id: "latin", label: "Latin" },
+        { id: "loudness", label: "Loudness" },
+        { id: "lounge", label: "Lounge" },
+        { id: "piano", label: "Piano" },
+        { id: "pop", label: "Pop" },
+        { id: "rnb", label: "R&B" },
+        { id: "rock", label: "Rock" },
+        { id: "small_speakers", label: "Small speakers" },
+        { id: "spoken_word", label: "Spoken word" },
+        { id: "treble_booster", label: "Treble booster" },
+    ];
+    property <length> menu-width: 340px;
+    property <float> preamp: Math.round(AppState.eq-preamp * 2) / 2;
+
+    border-radius: 10px;
+    background: AppTheme.fill;
+    border-width: 1px;
+    border-color: AppTheme.edge;
+
+    VerticalLayout {
+        SettingRow {
+            title: "Equalizer";
+            description: "Shape the sound across six bands, from deep bass to air.";
+            Toggle {
+                checked: AppState.eq-enabled;
+                toggled(v) => { AppState.eq-enabled = v; AppState.set-eq-enabled(v); }
+            }
+        }
+        preset-row := SettingRow {
+            title: "Preset";
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: end;
+                if AppState.eq-preset != "flat": VCenter {
+                    LinkText {
+                        text: "Reset";
+                        font-size: 12.5px;
+                        font-weight: 500;
+                        clicked => { AppState.reset-eq(); }
+                    }
+                }
+                preset-button := PopUpButton {
+                    text: AppState.eq-preset-label;
+                    clicked => {
+                        preset-menu.show();
+                    }
+                }
+            }
+        }
+        SettingRow {
+            title: "Preamp";
+            description: "Lower it if boosted bands make loud passages distort.";
+            last: true;
+            HorizontalLayout {
+                spacing: 10px;
+                VCenter {
+                    Bar {
+                        width: 160px;
+                        live: true;
+                        bipolar: true;
+                        wheel: false;
+                        knob-always: true;
+                        value: (AppState.eq-preamp + 12) / 24;
+                        changed(v) => { AppState.set-eq-preamp(Math.round((v * 24 - 12) * 2) / 2); }
+                    }
+                }
+                Text {
+                    width: 46px;
+                    text: (root.preamp > 0 ? "+" : "") + root.preamp + " dB";
+                    color: AppTheme.text-2;
+                    font-size: 12px;
+                    font-weight: 500;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        // The curve, across the full width of the group.
+        Rectangle {
+            Rectangle {
+                x: 14px;
+                y: 0px;
+                width: parent.width - 28px;
+                height: 1px;
+                background: AppTheme.separator;
+            }
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 18px;
+                padding-top: 6px;
+                padding-bottom: 8px;
+                EqualizerGraph {
+                    enabled: AppState.eq-enabled;
+                    changed(idx, v) => { AppState.set-eq-band(idx, v); }
+                }
+            }
+        }
+    }
+
+    // Right-aligned with the button, just below it.
+    preset-menu := PopupWindow {
+        x: preset-button.absolute-position.x - root.absolute-position.x + preset-button.width - root.menu-width;
+        y: preset-button.absolute-position.y - root.absolute-position.y + preset-button.height + 4px;
+        close-policy: close-on-click-outside;
+        MenuPanel {
+            width: root.menu-width;
+            HorizontalLayout {
+                spacing: 2px;
+                VerticalLayout {
+                    for p in root.presets-left: MenuItem {
+                        height: 28px;
+                        text: p.label;
+                        icon: AppState.eq-preset == p.id ? @image-url("../icons/check.svg") : @image-url("");
+                        clicked => {
+                            AppState.set-eq-preset(p.id);
+                            preset-menu.close();
+                        }
+                    }
+                }
+                VerticalLayout {
+                    for p in root.presets-right: MenuItem {
+                        height: 28px;
+                        text: p.label;
+                        icon: AppState.eq-preset == p.id ? @image-url("../icons/check.svg") : @image-url("");
+                        clicked => {
+                            AppState.set-eq-preset(p.id);
+                            preset-menu.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Quality menu entry: name, bitrate and data usage; disabled when the
+// account plan doesn't allow it.
+component QualityItem inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 44px;
+    border-radius: 7px;
+    background: !root.enabled ? transparent
+        : (ta.pressed ? AppTheme.fill-pressed : (ta.has-hover ? AppTheme.fill-hover : transparent));
+    animate background { duration: 90ms; }
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 10px;
+        spacing: 10px;
+        VCenter {
+            Image {
+                width: 16px;
+                height: 16px;
+                source: root.checked ? @image-url("../icons/check.svg") : @image-url("");
+                colorize: AppTheme.accent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                color: root.enabled ? AppTheme.text : AppTheme.text-3;
+                font-size: 13px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                text: root.detail;
+                color: root.enabled ? AppTheme.text-2 : AppTheme.text-3;
+                font-size: 11.5px;
+                font-weight: 500;
+                overflow: elide;
+            }
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Streaming quality picker: a pop-up button, with the menu just below.
+component AudioQualityPicker inherits Rectangle {
+    property <bool> free: AppState.account-plan == "Free";
+    property <length> menu-width: 300px;
+    property <[{kbps: int, title: string, detail: string, premium: bool}]> options: [
+        { kbps: 0, title: "Automatic", detail: "The best quality your account allows", premium: false },
+        { kbps: 96, title: "Normal", detail: "96 kbps · 0.04 GB/hour", premium: false },
+        { kbps: 160, title: "High", detail: "160 kbps · 0.07 GB/hour", premium: false },
+        { kbps: 320, title: "Very High", detail: "320 kbps · 0.14 GB/hour · Premium", premium: true },
+        { kbps: 1000, title: "Lossless", detail: "FLAC up to 24-bit · ~1 GB/hour · Premium", premium: true },
+    ];
+    property <string> label: AppState.audio-quality == 96 ? "Normal"
+        : (AppState.audio-quality == 160 ? "High"
+        : (AppState.audio-quality == 320 ? (root.free ? "High" : "Very High")
+        : (AppState.audio-quality == 1000 ? (root.free ? "High" : "Lossless") : "Automatic")));
+    width: button.width;
+    height: button.height;
+
+    button := PopUpButton {
+        text: root.label;
+        clicked => { menu.show(); }
+    }
+
+    menu := PopupWindow {
+        x: root.width - root.menu-width;
+        y: root.height + 4px;
+        close-policy: close-on-click-outside;
+        MenuPanel {
+            width: root.menu-width;
+            for o in root.options: QualityItem {
+                title: o.title;
+                detail: o.detail;
+                enabled: !(o.premium && root.free);
+                // Free accounts play 320+ settings at 160 kbps, so "High" (160) is checked.
+                checked: (AppState.audio-quality == o.kbps && self.enabled)
+                    || (root.free && AppState.audio-quality >= 320 && o.kbps == 160);
+                clicked => {
+                    AppState.set-audio-quality(o.kbps);
+                    menu.close();
+                }
+            }
+        }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    property <bool> free-account: AppState.account-plan == "Free";
+    sv := SmoothScroll {
+        main: true;
+        bar-top: Page.toolbar;
+        content-height: content.preferred-height;
+
+        // Centered column of bounded width.
+        content := VerticalLayout {
+            alignment: start;
+            x: (parent.width - self.width) / 2;
+            width: Math.min(680px, parent.width - 2 * Page.margin);
+            padding-top: Page.top;
+            padding-bottom: 40px;
+            spacing: 28px;
+
+            LargeTitle { text: "Settings"; }
+
+            SettingsSection {
+                title: "Appearance";
+                Group {
+                    VerticalLayout {
+                        padding: 18px;
+                        padding-bottom: 12px;
+                        Rectangle {
+                            property <length> gap: 14px;
+                            property <int> cols: Math.max(2, Math.min(5, Math.floor((self.width + self.gap) / (104px + self.gap))));
+                            property <length> w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+                            property <length> card-h: Math.round(self.w * 0.62 / 1px) * 1px;
+                            property <length> cell-h: self.card-h + 24px + 14px;
+                            height: Math.ceil(AppState.themes.length / self.cols) * self.cell-h - 14px;
+                            for t[i] in AppState.themes: ThemeCard {
+                                x: Math.mod(i, parent.cols) * (parent.w + parent.gap);
+                                y: Math.floor(i / parent.cols) * parent.cell-h;
+                                width: parent.w;
+                                card-height: parent.card-h;
+                                info: t;
+                                selected: t.name == AppState.current-theme;
+                            }
+                        }
+                    }
+                }
+                SettingsNote {
+                    has-icon: true;
+                    icon: @image-url("../icons/sparkle.svg");
+                    text: "Living themes play a quiet animated scene behind the window.";
+                }
+            }
+
+            SettingsSection {
+                title: "Playback";
+                Group {
+                    SettingRow {
+                        title: "Audio quality";
+                        description: root.free-account
+                            ? "Very High and Lossless need Spotify Premium. Applies to upcoming tracks."
+                            : "Higher quality uses more data. Applies to upcoming tracks.";
+                        AudioQualityPicker { }
+                    }
+                    SettingRow {
+                        title: "Normalize volume";
+                        description: "Play every song at the same loudness. Applies from the next track.";
+                        Toggle {
+                            checked: AppState.normalization;
+                            toggled(v) => { AppState.normalization = v; AppState.set-normalization(v); }
+                        }
+                    }
+                    SettingRow {
+                        title: "Device name";
+                        description: "How this computer appears in Spotify Connect.";
+                        last: true;
+                        Text {
+                            text: AppState.device-name;
+                            color: AppTheme.text-2;
+                            font-size: 13px;
+                            font-weight: 500;
+                        }
+                    }
+                }
+            }
+
+            SettingsSection {
+                title: "Sound";
+                EqualizerGroup { }
+                SettingsNote {
+                    text: "Drag a point to adjust a band, double-click it to reset it to 0 dB.";
+                }
+            }
+
+            if AppState.shortcuts-supported: SettingsSection {
+                title: "Shortcuts";
+                Group {
+                    SettingRow {
+                        title: AppState.shortcut-menu-name;
+                        description: AppState.platform == "windows" ? "Find Spotfox from Start and the Windows search." : "Find Spotfox in your desktop's app launcher.";
+                        Toggle {
+                            checked: AppState.shortcut-menu;
+                            toggled(v) => { AppState.shortcut-menu = v; AppState.set-shortcuts(v, AppState.shortcut-desktop, false); }
+                        }
+                    }
+                    SettingRow {
+                        title: "Desktop";
+                        description: "An icon on your desktop.";
+                        last: true;
+                        Toggle {
+                            checked: AppState.shortcut-desktop;
+                            toggled(v) => { AppState.shortcut-desktop = v; AppState.set-shortcuts(AppState.shortcut-menu, v, false); }
+                        }
+                    }
+                }
+            }
+
+            SettingsSection {
+                title: "Account";
+                Group {
+                    SettingRow {
+                        avatar: true;
+                        title: AppState.user-name != "" ? AppState.user-name : "Spotify account";
+                        description: AppState.account-plan != "" ? "Spotify " + AppState.account-plan : "Signed in to Spotify";
+                        last: true;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton {
+                                height: 28px;
+                                text: "Edit Profile";
+                                clicked => { AppState.open-profile-dialog(); }
+                            }
+                            PillButton {
+                                height: 28px;
+                                text: "Log Out";
+                                clicked => { AppState.logout(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "Spotfox " + AppState.version + " · An unofficial client, not affiliated with Spotify.";
+                color: AppTheme.text-3;
+                font-size: 11.5px;
+                font-weight: 500;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    StickyHeader {
+        solidity: sv.scroll-y / 56px;
+        title: "Settings";
+    }
+}

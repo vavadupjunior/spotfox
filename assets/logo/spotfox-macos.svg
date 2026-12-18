@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<title>Spotfox</title>
+<g transform="translate(57.38 57.38) scale(3.55172)">
+<defs><linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d1f2e"/><stop offset="1" stop-color="#121320"/></linearGradient></defs>
+<rect x="12" y="12" width="232" height="232" rx="52" fill="url(#tile)"/>
+<g transform="translate(34.7 31.7) scale(0.735)">
+<defs>
+<linearGradient id="base" x1="0" y1="0" x2="0.65" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#ffac08"/><stop offset=".48" stop-color="#ff7909"/><stop offset="1" stop-color="#ff321b"/></linearGradient>
+<linearGradient id="wave" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#ff5b10"/><stop offset="1" stop-color="#ffab0b"/></linearGradient>
+<linearGradient id="fox" x1="0" y1="0" x2=".5" y2="1"><stop stop-color="#fff9ee"/><stop offset="1" stop-color="#ffe9d6"/></linearGradient>
+<clipPath id="play"><path d="M22 48C22 23 43 12 64 24L224 109C245 121 245 140 224 152L64 238C43 250 22 237 22 212Z"/></clipPath>
+</defs>
+<g clip-path="url(#play)">
+<path fill="url(#base)" d="M0 0H256V256H0Z"/>
+<path fill="#ed3d13" opacity=".55" d="M45 199C72 116 127 119 167 144S225 156 250 130V256H35Z"/>
+<path fill="url(#wave)" d="M49 220C39 177 80 143 119 150C155 156 182 187 237 157L222 179C179 209 148 187 116 182C86 177 65 193 49 220Z"/>
+<path fill="url(#fox)" d="M76 53L103 84C124 84 139 91 149 105C158 117 173 119 184 121C184 133 165 143 143 145C105 147 80 158 65 179C53 196 51 212 60 224C28 198 30 157 55 130C64 120 73 115 82 111C70 96 71 75 76 53Z"/>
+<path fill="#17151a" d="M111 105C124 104 132 108 140 116C127 116 118 112 111 105Z M174 119L184 121C185 125 181 130 178 132C175 128 174 124 174 119Z"/>
+</g></g>
+
+</g>
+</svg>

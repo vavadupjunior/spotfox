@@ -1,0 +1,570 @@
+// A playlist, an album or Liked Songs: header, filter, track list.
+
+import { AppTheme, AppState } from "../globals.slint";
+import {
+    IconButton, Cover, TrackRowView, StickyHeader, PillButton, VCenter, SmoothScroll, MenuPanel,
+    MenuItem, MenuSeparator, MenuLabel, PageMessage, SkeletonRows
+} from "../widgets.slint";
+import { Page } from "common.slint";
+
+component ColumnLabel inherits Text {
+    color: AppTheme.text-3;
+    font-size: 12px;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
+// Header artwork: a mosaic of the last four tracks for Liked Songs.
+component HeaderArt inherits Rectangle {
+    in property <length> size;
+    property <bool> mosaic: AppState.coll-liked-tile && AppState.coll-tracks.length >= 4;
+    width: root.size;
+    height: root.size;
+    if !root.mosaic: Cover {
+        width: root.size;
+        height: root.size;
+        radius: 12px;
+        source: AppState.coll-cover;
+        liked-tile: AppState.coll-liked-tile;
+        drop-shadow-blur: 36px;
+        drop-shadow-offset-y: 14px;
+        drop-shadow-color: AppTheme.dark ? #00000073 : #0000002e;
+    }
+    if root.mosaic: Rectangle {
+        border-radius: 12px;
+        background: AppTheme.fill-strong;
+        drop-shadow-blur: 36px;
+        drop-shadow-offset-y: 14px;
+        drop-shadow-color: AppTheme.dark ? #00000073 : #0000002e;
+        Rectangle {
+            border-radius: 12px;
+            clip: true;
+            for i in 4: Image {
+                x: Math.mod(i, 2) * root.size / 2;
+                y: Math.floor(i / 2) * root.size / 2;
+                width: root.size / 2;
+                height: root.size / 2;
+                source: AppState.coll-tracks[i].cover;
+                image-fit: cover;
+            }
+        }
+        Rectangle {
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: AppTheme.dark ? #ffffff14 : #00000012;
+        }
+        // Liked Songs badge.
+        Rectangle {
+            x: 10px;
+            y: root.size - self.height - 10px;
+            width: root.size * 0.2;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: AppTheme.accent;
+            drop-shadow-blur: 10px;
+            drop-shadow-offset-y: 3px;
+            drop-shadow-color: #00000066;
+            Image {
+                source: @image-url("../icons/heart.svg");
+                width: parent.width * 0.5;
+                height: self.width;
+                colorize: #ffffff;
+            }
+        }
+    }
+}
+
+// Search within the collection: a magnifier that opens into a field. Escape
+// clears the field; Ctrl+F puts the cursor in it.
+component CollectionFilter inherits Rectangle {
+    in property <color> quiet;
+    in property <color> loud;
+    property <bool> expanded: false;
+    property <bool> shown: root.expanded || AppState.coll-filter != "";
+    property <int> focus-seq: AppState.coll-filter-focus-seq;
+    property <bool> focused: input.has-focus;
+    property <string> placeholder: AppState.coll-liked-tile ? "Search in Liked Songs"
+        : (AppState.coll-kind != "Playlist" && AppState.coll-kind != "" ? "Search in album" : "Search in playlist");
+    changed focus-seq => {
+        root.expanded = true;
+        input.focus();
+        input.select-all();
+    }
+    changed focused => {
+        if !root.focused && AppState.coll-filter == "" {
+            root.expanded = false;
+        }
+    }
+    function clear() {
+        AppState.coll-filter = "";
+        AppState.filter-collection("");
+    }
+
+    width: root.shown ? 190px : 30px;
+    height: 30px;
+    animate width { duration: 220ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1); }
+    border-radius: 15px;
+    background: root.shown ? AppTheme.fill : (open-ta.has-hover ? AppTheme.fill-hover : transparent);
+    animate background { duration: 120ms; }
+    clip: true;
+
+    Image {
+        x: 8px;
+        width: 14px;
+        height: 14px;
+        source: @image-url("../icons/search.svg");
+        colorize: root.shown || open-ta.has-hover ? root.loud : root.quiet;
+    }
+    FocusScope {
+        x: 28px;
+        width: parent.width - 28px - 28px;
+        focus-on-click: false;
+        key-pressed(ev) => {
+            if ev.text == Key.Escape {
+                root.clear();
+                root.expanded = false;
+                input.clear-focus();
+                return accept;
+            }
+            return reject;
+        }
+        input := TextInput {
+            width: parent.width;
+            height: 30px;
+            visible: root.shown;
+            text <=> AppState.coll-filter;
+            single-line: true;
+            color: AppTheme.text;
+            font-size: 12.5px;
+            font-weight: 500;
+            vertical-alignment: center;
+            selection-background-color: AppTheme.accent.with-alpha(0.35);
+            selection-foreground-color: AppTheme.text;
+            edited => { AppState.filter-collection(self.text); }
+        }
+        if root.shown && AppState.coll-filter == "": Text {
+            x: 0;
+            height: 30px;
+            text: root.placeholder;
+            color: AppTheme.text-3;
+            font-size: 12.5px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    if AppState.coll-filter != "": IconButton {
+        x: parent.width - 27px;
+        size: 24px;
+        icon-size: 11px;
+        icon: @image-url("../icons/close.svg");
+        tint: AppTheme.text-2;
+        tooltip: "Clear";
+        clicked => {
+            root.clear();
+            input.focus();
+        }
+    }
+    open-ta := TouchArea {
+        visible: !root.shown;
+        mouse-cursor: pointer;
+        clicked => {
+            root.expanded = true;
+            input.focus();
+        }
+    }
+}
+
+// A collection's action row: play, shuffle, library, menu, sort.
+component HeaderActions inherits HorizontalLayout {
+    in property <length> size: 36px;
+    in property <bool> on-media: false;
+    in property <string> sort-label;
+    in property <bool> sort-ascending;
+    // No arrow while the list is in its original order, with no sort key.
+    in property <bool> sort-arrow: true;
+    // Narrow window: Shuffle shows its icon only.
+    in property <bool> narrow: false;
+    callback more();
+    callback sort();
+    property <bool> playing-here: AppState.np-playing && AppState.np-context-uri == AppState.coll-uri && AppState.coll-uri != "";
+    property <color> quiet: root.on-media ? #ffffffcc : AppTheme.text-2;
+    property <color> loud: root.on-media ? #ffffff : AppTheme.text;
+    height: root.size;
+    spacing: 10px;
+    PillButton {
+        height: root.size;
+        min-width: 104px;
+        primary: true;
+        on-media: root.on-media;
+        has-icon: true;
+        icon: root.playing-here ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
+        text: root.playing-here ? "Pause" : "Play";
+        clicked => {
+            if AppState.np-context-uri == AppState.coll-uri && AppState.coll-uri != "" {
+                AppState.toggle-play();
+            } else {
+                AppState.play-item(AppState.coll-uri);
+            }
+        }
+    }
+    PillButton {
+        height: root.size;
+        min-width: root.narrow ? root.size : 104px;
+        on-media: root.on-media;
+        has-icon: true;
+        icon: @image-url("../icons/shuffle.svg");
+        text: root.narrow ? "" : "Shuffle";
+        active: AppState.np-shuffle;
+        clicked => { AppState.toggle-shuffle(); }
+    }
+    if AppState.coll-can-save: IconButton {
+        icon: AppState.coll-saved ? @image-url("../icons/check.svg") : @image-url("../icons/plus.svg");
+        size: root.size;
+        icon-size: 17px;
+        filled: true;
+        active: AppState.coll-saved;
+        tint: root.loud;
+        tooltip: AppState.coll-saved ? "Remove from Library" : "Add to Library";
+        clicked => { AppState.toggle-coll-saved(); }
+    }
+    if AppState.coll-owned: IconButton {
+        icon: @image-url("../icons/more.svg");
+        size: root.size;
+        icon-size: 18px;
+        filled: true;
+        tint: root.loud;
+        tooltip: "More";
+        clicked => { root.more(); }
+    }
+    Rectangle { horizontal-stretch: 1; }
+
+    VCenter {
+        CollectionFilter {
+            quiet: root.quiet;
+            loud: root.loud;
+        }
+    }
+
+    // Sorting (Liked Songs, playlists) and view; an album only has the view.
+    VCenter {
+        Rectangle {
+            height: 30px;
+            width: sort-row.preferred-width + 22px;
+            border-radius: 15px;
+            background: sort-ta.pressed ? AppTheme.fill-pressed : (sort-ta.has-hover ? AppTheme.fill-hover : transparent);
+            animate background { duration: 120ms; }
+            sort-row := HorizontalLayout {
+                x: 11px;
+                width: self.preferred-width;
+                height: parent.height;
+                spacing: 5px;
+                if !AppState.coll-sortable: VCenter {
+                    Image {
+                        source: AppState.compact-rows ? @image-url("../icons/view_compact.svg") : @image-url("../icons/view_list.svg");
+                        width: 14px;
+                        height: 14px;
+                        colorize: sort-ta.has-hover ? root.loud : root.quiet;
+                    }
+                }
+                Text {
+                    text: AppState.coll-sortable ? root.sort-label : (AppState.compact-rows ? "Compact" : "List");
+                    color: sort-ta.has-hover ? root.loud : root.quiet;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if root.sort-arrow && AppState.coll-sortable: VCenter {
+                    Image {
+                        source: root.sort-ascending ? @image-url("../icons/arrow_up.svg") : @image-url("../icons/arrow_down.svg");
+                        width: 13px;
+                        height: 13px;
+                        colorize: sort-ta.has-hover ? root.loud : root.quiet;
+                    }
+                }
+            }
+            sort-ta := TouchArea {
+                enabled: !AppState.coll-loading;
+                clicked => { root.sort(); }
+            }
+        }
+    }
+}
+
+component CollectionHeader inherits Rectangle {
+    in property <length> cover-size;
+    // Bottom of the artwork and action row; the menus open below it.
+    property <length> actions-y: Page.top + root.cover-size;
+
+    // Lists without dates added (Spotify mixes) get no "Date Added" option and
+    // keep their own order under an arrowless "Sort" button until a key is
+    // picked. Picking a key a third time returns there (see SortOrder::picked).
+    property <bool> dated: AppState.coll-liked-tile || AppState.coll-show-added;
+    property <bool> unsorted: !root.dated && AppState.coll-sort == "added";
+    property <string> sort-label: root.unsorted ? "Sort"
+        : (AppState.coll-sort == "title" ? "Title"
+        : (AppState.coll-sort == "artist" ? "Artist"
+        : (AppState.coll-sort == "album" ? "Album"
+        : (AppState.coll-sort == "duration" ? "Duration" : "Date Added"))));
+    property <[{key: string, label: string}]> sort-options: root.dated
+        ? [
+            { key: "added", label: "Date Added" },
+            { key: "title", label: "Title" },
+            { key: "artist", label: "Artist" },
+            { key: "album", label: "Album" },
+            { key: "duration", label: "Duration" },
+        ]
+        : [
+            { key: "title", label: "Title" },
+            { key: "artist", label: "Artist" },
+            { key: "album", label: "Album" },
+            { key: "duration", label: "Duration" },
+        ];
+    // Date added defaults to newest first, so its arrow is inverted.
+    property <bool> sort-ascending: AppState.coll-sort == "added" ? AppState.coll-sort-reversed : !AppState.coll-sort-reversed;
+
+    // Sort menu (Liked Songs, playlists), right-aligned below its button.
+    sort-menu := PopupWindow {
+        x: root.width - Page.margin - 190px;
+        y: root.actions-y + 4px;
+        close-policy: close-on-click-outside;
+        MenuPanel {
+            width: 190px;
+            if AppState.coll-sortable: MenuLabel { text: "Sort by"; }
+            for o in AppState.coll-sortable ? root.sort-options : []: MenuItem {
+                text: o.label;
+                has-icon: true;
+                icon: AppState.coll-sort == o.key
+                    ? (root.sort-ascending ? @image-url("../icons/arrow_up.svg") : @image-url("../icons/arrow_down.svg"))
+                    : @image-url("");
+                clicked => {
+                    AppState.sort-collection(o.key);
+                    sort-menu.close();
+                }
+            }
+            if AppState.coll-sortable: MenuSeparator { }
+            MenuLabel { text: "View as"; }
+            MenuItem {
+                text: "List";
+                icon: !AppState.compact-rows ? @image-url("../icons/check.svg") : @image-url("");
+                clicked => {
+                    AppState.set-compact-rows(false);
+                    sort-menu.close();
+                }
+            }
+            MenuItem {
+                text: "Compact";
+                icon: AppState.compact-rows ? @image-url("../icons/check.svg") : @image-url("");
+                clicked => {
+                    AppState.set-compact-rows(true);
+                    sort-menu.close();
+                }
+            }
+        }
+    }
+
+    // Menu for one of the user's playlists, below the "..." button.
+    coll-menu := PopupWindow {
+        x: Page.margin + root.cover-size + 22px + 228px;
+        y: root.actions-y + 6px;
+        close-policy: close-on-click-outside;
+        MenuPanel {
+            width: 200px;
+            MenuItem {
+                text: "Edit Details…";
+                icon: @image-url("../icons/edit.svg");
+                clicked => {
+                    AppState.open-playlist-dialog("edit-playlist", AppState.active-id, AppState.coll-title, AppState.coll-description);
+                    coll-menu.close();
+                }
+            }
+            MenuItem {
+                text: "Delete Playlist…";
+                icon: @image-url("../icons/delete.svg");
+                danger: true;
+                clicked => {
+                    AppState.open-playlist-dialog("delete-playlist", AppState.active-id, AppState.coll-title, AppState.coll-description);
+                    coll-menu.close();
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding-left: Page.margin;
+        padding-right: Page.margin;
+        padding-top: Page.top;
+        spacing: 0px;
+
+        // Artwork on the left; on the right, a single column anchored at the bottom:
+        // type, title, description, info, then the actions.
+        HorizontalLayout {
+            height: root.cover-size;
+            spacing: 22px;
+            HeaderArt { size: root.cover-size; }
+            VerticalLayout {
+                alignment: end;
+                spacing: 4px;
+                Text {
+                    text: AppState.coll-kind == "" ? "Playlist" : AppState.coll-kind;
+                    color: AppTheme.text-2;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: AppState.coll-title;
+                    color: AppTheme.text;
+                    font-size: AppState.coll-title.character-count > 30 ? 24px : 32px;
+                    font-weight: 700;
+                    letter-spacing: AppState.coll-title.character-count > 30 ? -0.6px : -1px;
+                    overflow: elide;
+                }
+                if AppState.coll-subtitle != "": Text {
+                    text: AppState.coll-subtitle;
+                    color: AppTheme.text-2;
+                    font-size: 13px;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                Text {
+                    text: AppState.coll-meta;
+                    color: AppTheme.text-2;
+                    font-size: 12.5px;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                Rectangle { height: 12px; }
+                HeaderActions {
+                    size: 34px;
+                    narrow: root.width < 900px;
+                    sort-label: root.sort-label;
+                    sort-ascending: root.sort-ascending;
+                    sort-arrow: !root.unsorted;
+                    more => { coll-menu.show(); }
+                    sort => { sort-menu.show(); }
+                }
+            }
+        }
+
+        Rectangle { height: 22px; }
+
+        // Column headings: same proportions and thresholds as TrackRowView.
+        Rectangle {
+            height: 32px;
+            property <bool> fits-extra: self.width >= 760px;
+            property <bool> fits-album: self.width >= 600px;
+            HorizontalLayout {
+                spacing: 14px;
+                ColumnLabel { width: 24px; text: "#"; horizontal-alignment: center; }
+                if AppState.coll-show-cover && !AppState.compact-rows: Rectangle { width: 36px; }
+                ColumnLabel { horizontal-stretch: 4; min-width: 0px; preferred-width: 0px; text: "Title"; }
+                if AppState.compact-rows: ColumnLabel { horizontal-stretch: 2.2; min-width: 0px; preferred-width: 0px; text: "Artist"; }
+                if AppState.coll-show-album && parent.fits-album: ColumnLabel { horizontal-stretch: 2.6; min-width: 0px; preferred-width: 0px; text: "Album"; }
+                if AppState.coll-show-plays && parent.fits-extra: ColumnLabel { width: 120px; text: "Plays"; horizontal-alignment: right; }
+                if AppState.coll-show-added && parent.fits-extra: ColumnLabel { width: 120px; text: "Date Added"; }
+                Rectangle { width: 64px; }
+                Rectangle {
+                    width: 40px;
+                    Image {
+                        x: parent.width - self.width;
+                        source: @image-url("../icons/clock.svg");
+                        width: 14px;
+                        height: 14px;
+                        colorize: AppTheme.text-3;
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: AppTheme.separator;
+            }
+        }
+    }
+}
+
+export component CollectionPage inherits Rectangle {
+    property <length> row-h: AppState.compact-rows ? 34px : 52px;
+    // Narrow window: a smaller artwork makes room for the actions.
+    property <length> cover-size: root.width < 820px ? 120px : 160px;
+    // Top margin + artwork (the actions sit beside it) + column headings.
+    property <length> header-h: Page.top + root.cover-size + 22px + 32px;
+    property <length> list-top: root.header-h + 6px;
+    property <int> count: AppState.coll-tracks.length;
+    // Virtualized list: just enough rows to fill the view (+2), recycled on scroll.
+    property <int> pool: Math.ceil(self.height / root.row-h) + 2;
+    property <int> first: Math.max(0, Math.floor((sv.scroll-y - root.list-top) / root.row-h));
+
+    sv := SmoothScroll {
+        main: true;
+        bar-top: Page.toolbar;
+        content-height: root.list-top + Math.max(1, root.count) * root.row-h + (root.count == 0 ? 8 * root.row-h : 24px);
+
+        CollectionHeader {
+            x: 0;
+            y: 0;
+            height: root.header-h;
+            cover-size: root.cover-size;
+        }
+
+        for k in root.pool: TrackRowView {
+            property <int> idx: root.first + k;
+            visible: self.idx < root.count;
+            x: Page.margin;
+            y: root.list-top + self.idx * root.row-h;
+            width: parent.width - 2 * Page.margin;
+            track: AppState.coll-tracks[self.idx];
+            show-album: AppState.coll-show-album;
+            show-cover: AppState.coll-show-cover;
+            removable: AppState.coll-owned;
+            show-added: AppState.coll-show-added;
+            show-plays: AppState.coll-show-plays;
+            compact: AppState.compact-rows;
+            current: self.track.uri != "" && self.track.uri == AppState.np-uri;
+            play => { AppState.play-in-list("coll", self.idx); }
+        }
+
+        if root.count == 0 && AppState.coll-loading: SkeletonRows {
+            x: Page.margin;
+            y: root.list-top;
+            width: parent.width - 2 * Page.margin;
+            rows: 8;
+            show-cover: AppState.coll-show-cover && !AppState.compact-rows;
+            show-album: AppState.coll-show-album;
+        }
+
+        // Nothing to show: the search finds nothing, or the list is empty.
+        if root.count == 0 && !AppState.coll-loading && AppState.page-error == "": Rectangle {
+            x: Page.margin;
+            y: root.list-top + 28px;
+            width: parent.width - 2 * Page.margin;
+            height: 260px;
+            if AppState.coll-filter != "": PageMessage {
+                width: parent.width;
+                icon: @image-url("../icons/search.svg");
+                title: "No songs match “" + AppState.coll-filter + "”";
+                text: "Try another title, artist or album.";
+                action: "Clear Search";
+                act => {
+                    AppState.coll-filter = "";
+                    AppState.filter-collection("");
+                }
+            }
+            if AppState.coll-filter == "": PageMessage {
+                width: parent.width;
+                icon: AppState.coll-liked-tile ? @image-url("../icons/heart_outline.svg") : @image-url("../icons/note.svg");
+                title: AppState.coll-liked-tile ? "Songs you like will appear here"
+                    : (AppState.coll-kind != "Playlist" && AppState.coll-kind != "" ? "This album has no songs" : "This playlist is empty");
+                text: AppState.coll-liked-tile ? "Save songs by clicking the heart next to them."
+                    : (AppState.coll-owned ? "Find songs with Search, then add them from their menu." : "");
+                action: AppState.coll-owned ? "Find Songs" : "";
+                act => { AppState.navigate("search", ""); }
+            }
+        }
+    }
+
+    StickyHeader {
+        solidity: (sv.scroll-y - root.cover-size * 0.4) / 60px;
+        title: AppState.coll-title;
+    }
+}

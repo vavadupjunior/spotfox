@@ -1,0 +1,354 @@
+import { AppTheme, AppState } from "globals.slint";
+import { Cover, Bone, Pulse, LinkText, SmoothScroll } from "widgets.slint";
+import { Scene } from "scenes.slint";
+
+// Lyrics page. All lines share one text size and the current line differs
+// only by color, so the layout doesn't move when the line changes.
+
+// Line colors by state, derived from the theme text color.
+global LyricInk {
+    // Over the valley landscape, use higher alphas: the background isn't flat.
+    property <bool> scenic: AppTheme.scene == "valley";
+    out property <color> active: AppTheme.text;
+    out property <color> hover: AppTheme.text.with-alpha(self.scenic ? 0.86 : (AppTheme.dark ? 0.72 : 0.74));
+    out property <color> ahead: AppTheme.text.with-alpha(self.scenic ? 0.56 : (AppTheme.dark ? 0.36 : 0.40));
+    out property <color> past: AppTheme.text.with-alpha(self.scenic ? 0.34 : (AppTheme.dark ? 0.22 : 0.26));
+}
+
+component LyricText inherits Text {
+    in property <length> size;
+    // Line position in the view: the line fades near the toolbar and the
+    // player. Per-line fade instead of an opaque overlay keeps the scene visible.
+    in property <length> view-top;
+    in property <length> view-height: 100000px;
+    out property <float> fade: Math.max(0, Math.min(1, Math.min(
+        (root.view-top + root.height - 52px) / 36px,
+        (root.view-height - root.view-top - 8px) / 84px)));
+    opacity: root.fade;
+    font-size: root.size;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+    line-height-factor: 1.22;
+    wrap: word-wrap;
+}
+
+// Synced line; click seeks to it. An empty line is an instrumental break:
+// three dots that light up as it progresses.
+component SyncedLine inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> past;
+    in property <int> start-ms;
+    in property <int> end-ms;
+    in property <length> size;
+    // List scroll offset and height, for the edge fade.
+    in property <length> scroll;
+    in property <length> view-height;
+    callback report(length, length);
+
+    property <bool> blank: root.text == "";
+    property <length> pad: root.size * 0.34;
+    property <float> progress: root.end-ms > root.start-ms
+        ? Math.max(0, Math.min(1, (AppState.np-position - root.start-ms) / (root.end-ms - root.start-ms)))
+        : 1;
+
+    height: (root.blank ? 8px : label.preferred-height) + 2 * root.pad;
+
+    label := LyricText {
+        x: 0px;
+        y: root.pad;
+        width: root.width;
+        visible: !root.blank;
+        size: root.size;
+        view-top: root.y + root.pad - root.scroll;
+        view-height: root.view-height;
+        text: root.text;
+        color: root.active ? LyricInk.active
+            : (ta.has-hover ? LyricInk.hover : (root.past ? LyricInk.past : LyricInk.ahead));
+        animate color { duration: root.active ? 180ms : 420ms; easing: ease-out; }
+    }
+
+    if root.blank: Rectangle {
+        x: 1px;
+        y: root.pad;
+        width: 40px;
+        height: 8px;
+        opacity: root.active ? 1 : 0;
+        animate opacity { duration: 300ms; }
+        for i in 3: Rectangle {
+            x: i * 15px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.progress * 3 > i ? LyricInk.active : LyricInk.past;
+            animate background { duration: 300ms; }
+        }
+    }
+
+    ta := TouchArea {
+        enabled: !root.blank;
+        // The hit area follows the text, not the full column width.
+        width: Math.min(root.width, label.preferred-width);
+        x: 0px;
+        mouse-cursor: pointer;
+        clicked => { AppState.seek-lyric(root.start-ms); }
+    }
+
+    // Reports its position when it becomes current or when its layout
+    // changes (window resize).
+    property <length> probe: root.y + root.height / 2;
+    function notify() {
+        if (root.active) {
+            root.report(root.y, root.height);
+        }
+    }
+    init => { root.notify(); }
+    changed active => { root.notify(); }
+    changed probe => { root.notify(); }
+}
+
+// Synced list: the current line scrolls to `anchor`. The wheel can scroll
+// freely; the next line change re-centers.
+component SyncedLyrics inherits Rectangle {
+    in property <length> size;
+    // Target y of the current line in the view.
+    in property <length> anchor;
+    // y of the first line before the song reaches the anchor.
+    in property <length> lead;
+
+    property <int> active: AppState.lyrics-active;
+    property <length> scroll: 0px;
+    property <length> max-scroll: Math.max(0px, lines.preferred-height - root.height);
+    // No scroll animation for the first 150 ms, so the page opens with the
+    // current line already in place.
+    property <bool> settled: false;
+    animate scroll { duration: root.settled ? 620ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    Timer {
+        interval: 150ms;
+        running: !root.settled;
+        triggered => { root.settled = true; }
+    }
+
+    changed active => {
+        if (root.active < 0) {
+            root.scroll = 0px;
+        }
+    }
+
+    function follow(y: length, h: length) {
+        root.scroll = Math.max(0px, Math.min(root.max-scroll, y + h / 2 - root.anchor));
+    }
+
+    clip: true;
+
+    TouchArea {
+        scroll-event(ev) => {
+            if (root.max-scroll <= 0px || ev.delta-y == 0px) {
+                return reject;
+            }
+            root.scroll = Math.max(0px, Math.min(root.max-scroll, root.scroll - ev.delta-y * 1.25));
+            return accept;
+        }
+
+        lines := VerticalLayout {
+            y: -root.scroll;
+            width: parent.width;
+            height: self.preferred-height;
+            padding-top: root.lead;
+            padding-bottom: root.height - root.anchor;
+            alignment: start;
+            spacing: 0px;
+
+            for line[i] in AppState.lyrics-lines: SyncedLine {
+                text: line.text;
+                active: i == root.active;
+                past: i < root.active;
+                start-ms: line.start-ms;
+                end-ms: line.end-ms;
+                size: root.size;
+                scroll: root.scroll;
+                view-height: root.height;
+                report(y, h) => { root.follow(y, h); }
+            }
+        }
+    }
+}
+
+export component LyricsPage inherits Rectangle {
+    // Sheet position in the window, so the scene lines up with the canvas one.
+    in property <length> world-width;
+    in property <length> world-height;
+    in property <length> origin-x;
+    in property <length> origin-y;
+
+    // Same margins as the other pages (see Page in pages/common.slint).
+    property <length> margin: 28px;
+    property <length> top: 68px;
+    property <length> toolbar: 52px;
+
+    property <bool> has-lyrics: AppState.lyrics-available && AppState.lyrics-lines.length > 0;
+    property <length> cover-size: Math.max(180px, Math.min(Math.min(300px, root.width * 0.25), root.height - root.top - 170px));
+    property <length> gap: Math.max(36px, Math.min(72px, root.width * 0.055));
+    property <length> lyrics-x: root.margin + root.cover-size + root.gap;
+    // Caps line length in very wide windows.
+    property <length> lyrics-w: Math.max(200px, Math.min(720px, root.width - root.lyrics-x - root.margin - 16px));
+    property <length> size: root.width > 1180px ? 30px : (root.width > 900px ? 26px : 23px);
+
+    property <bool> shown: AppState.still;
+    background: AppTheme.sheet;
+    clip: true;
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 220ms; easing: ease-out; }
+    init => { root.shown = true; }
+    Timer {
+        interval: 16ms;
+        running: !root.shown;
+        triggered => { root.shown = true; }
+    }
+
+    // Blocks clicks and wheel events to the page underneath.
+    TouchArea {
+        scroll-event(ev) => { return accept; }
+    }
+
+    // Theme scene, stronger here than under the other pages.
+    if AppTheme.scene != "": Scene {
+        world-width: root.world-width;
+        world-height: root.world-height;
+        origin-x: root.origin-x;
+        origin-y: root.origin-y;
+        strength: AppTheme.dark ? 0.75 : 0.8;
+        plane: "lyrics";
+    }
+
+    // Lyrics column
+    Rectangle {
+        x: root.lyrics-x;
+        width: root.lyrics-w;
+
+        // Loading skeleton.
+        if AppState.lyrics-loading: Pulse {
+            for w[i] in [0.62, 0.84, 0.48, 0.70, 0.56, 0.78, 0.40]: Bone {
+                x: 0px;
+                y: root.top + 6px + i * root.size * 1.9;
+                width: parent.width * w;
+                height: root.size * 0.74;
+                border-radius: 7px;
+            }
+        }
+
+        // No lyrics: message in place of the first line.
+        if !AppState.lyrics-loading && !root.has-lyrics: VerticalLayout {
+            y: root.top;
+            height: self.preferred-height;
+            spacing: 8px;
+            LyricText {
+                size: root.size;
+                color: LyricInk.ahead;
+                text: !AppState.np-has-track ? "Nothing is playing."
+                    : "No lyrics for this song.";
+            }
+            Text {
+                text: !AppState.np-has-track ? "Play something and its lyrics will show up here."
+                    : "They'll appear here when a track has them.";
+                color: AppTheme.text-2;
+                font-size: 13.5px;
+                font-weight: 500;
+                wrap: word-wrap;
+            }
+        }
+
+        if !AppState.lyrics-loading && root.has-lyrics && AppState.lyrics-synced: SyncedLyrics {
+            size: root.size;
+            anchor: Math.max(root.top + root.size * 2.6, root.height * 0.36);
+            lead: root.top - root.size * 0.34;
+        }
+
+        // Unsynced: free-scrolling text.
+        if !AppState.lyrics-loading && root.has-lyrics && !AppState.lyrics-synced: plain-scroll := SmoothScroll {
+            x: 0px;
+            // Extends to the sheet edge so the scrollbar isn't against the text.
+            width: root.width - root.lyrics-x;
+            bar-top: root.toolbar;
+            content-height: plain.preferred-height;
+            plain := VerticalLayout {
+                x: 0px;
+                width: root.lyrics-w;
+                padding-top: root.top - root.size * 0.34;
+                padding-bottom: 72px;
+                alignment: start;
+                spacing: 0px;
+                for line in AppState.lyrics-lines: Rectangle {
+                    property <length> pad: root.size * 0.34;
+                    height: (line.text == "" ? 8px : plain-label.preferred-height) + 2 * self.pad;
+                    plain-label := LyricText {
+                        x: 0px;
+                        y: parent.pad;
+                        width: parent.width;
+                        size: root.size;
+                        view-top: parent.y + parent.pad - plain-scroll.scroll-y;
+                        view-height: root.height;
+                        text: line.text;
+                        color: AppTheme.text.with-alpha(AppTheme.dark ? 0.86 : 0.88);
+                    }
+                }
+            }
+        }
+    }
+
+
+    // Current track
+    VerticalLayout {
+        x: root.margin;
+        y: root.top;
+        width: root.cover-size;
+        height: root.height - root.top - root.margin;
+
+        Cover {
+            width: root.cover-size;
+            height: root.cover-size;
+            radius: 12px;
+            source: AppState.np-cover;
+            drop-shadow-blur: 36px;
+            drop-shadow-offset-y: 14px;
+            drop-shadow-color: AppTheme.dark ? #00000073 : #0000002e;
+        }
+
+        Rectangle { height: 20px; }
+
+        Text {
+            text: AppState.np-has-track ? AppState.np-title : "Nothing playing";
+            color: AppTheme.text;
+            font-size: 19px;
+            font-weight: 700;
+            letter-spacing: -0.3px;
+            wrap: word-wrap;
+            max-lines: 2;
+            overflow: elide;
+        }
+
+        Rectangle { height: 3px; }
+
+        if AppState.np-has-track: LinkText {
+            text: AppState.np-artists;
+            font-size: 13.5px;
+            font-weight: 500;
+            overflow: elide;
+            link-enabled: AppState.np-artist-id != "";
+            clicked => {
+                AppState.toggle-lyrics();
+                AppState.navigate("artist", AppState.np-artist-id);
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        if root.has-lyrics && !AppState.lyrics-loading && !AppState.lyrics-synced: Text {
+            text: "Not synced to the song";
+            color: AppTheme.text-3;
+            font-size: 12px;
+            font-weight: 500;
+            wrap: word-wrap;
+        }
+    }
+}

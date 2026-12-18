@@ -1,0 +1,40 @@
+// Pieces shared by the pages: margins, page fade-in, titles.
+
+import { AppTheme, AppState } from "../globals.slint";
+
+// Margins shared by all pages; content starts below the 52px sheet toolbar.
+export global Page {
+    out property <length> margin: 28px;
+    out property <length> top: 68px;
+    out property <length> toolbar: 52px;
+}
+
+// Page entrance: a short fade, replayed on every navigation.
+// `presence` is set to 0 with the animation disabled, then animated to 1 in the
+// same call, so no hidden frame is ever drawn. With system animations off
+// (Windows "Animation effects"), Slint skips `animate` and the page just appears.
+// No slide: text moving by sub-pixel steps shimmers.
+export component Fade inherits Rectangle {
+    property <float> presence: 1;
+    property <bool> armed: true;
+    property <int> seq: AppState.nav-seq;
+    animate presence { duration: 180ms; easing: ease-out; enabled: root.armed; }
+    function enter() {
+        root.armed = false;
+        root.presence = 0;
+        root.armed = !AppState.still;
+        root.presence = 1;
+    }
+    changed seq => { root.enter(); }
+    init => { root.enter(); }
+    opacity: root.presence;
+    @children
+}
+
+export component LargeTitle inherits Text {
+    color: AppTheme.text;
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -0.8px;
+    overflow: elide;
+}

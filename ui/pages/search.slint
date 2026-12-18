@@ -1,0 +1,372 @@
+// Search: top result, results by kind, recent searches.
+
+import { AppTheme, AppState, CardItem } from "../globals.slint";
+import {
+    IconButton, PlayButton, Cover, Shelf, CardGrid, TrackRowView, StickyHeader, Segmented,
+    PillButton, SectionTitle, Caption, LinkText, VCenter, SmoothScroll, PageMessage, Busy,
+    SkeletonRows, SkeletonShelf
+} from "../widgets.slint";
+import { Page, LargeTitle } from "common.slint";
+
+// Top result: a large card, to the left of the first tracks.
+component TopResultCard inherits Rectangle {
+    in property <CardItem> item;
+    callback open();
+    callback play();
+    height: 4 * 52px;
+    border-radius: 12px;
+    background: ta.has-hover ? AppTheme.fill-hover : AppTheme.fill;
+    animate background { duration: 140ms; }
+    ta := TouchArea {
+        clicked => { root.open(); }
+        VerticalLayout {
+            padding: 18px;
+            alignment: start;
+            Rectangle {
+                height: 92px;
+                Cover {
+                    x: 0px;
+                    width: 92px;
+                    height: 92px;
+                    radius: 8px;
+                    round: root.item.round;
+                    source: root.item.cover;
+                    fallback: root.item.kind == "artist" ? @image-url("../icons/person.svg") : @image-url("../icons/note.svg");
+                }
+            }
+            Rectangle { height: 16px; }
+            Text {
+                text: root.item.title;
+                color: AppTheme.text;
+                font-size: 22px;
+                font-weight: 700;
+                letter-spacing: -0.5px;
+                overflow: elide;
+            }
+            Rectangle { height: 4px; }
+            Text {
+                text: root.item.subtitle;
+                color: AppTheme.text-2;
+                font-size: 13px;
+                font-weight: 500;
+                overflow: elide;
+            }
+        }
+        PlayButton {
+            x: parent.width - self.width - 18px;
+            y: parent.height - self.height - 18px;
+            size: 44px;
+            tooltip: "Play";
+            clicked => { root.play(); }
+        }
+    }
+}
+
+// More results of one type.
+component MoreResults inherits HorizontalLayout {
+    alignment: center;
+    padding-top: 6px;
+    height: 44px;
+    if AppState.search-loading-more: VCenter { Busy { } }
+    if !AppState.search-loading-more: VCenter {
+        PillButton {
+            text: "Show More";
+            clicked => { AppState.search-more(); }
+        }
+    }
+}
+
+component RecentSearch inherits Rectangle {
+    in property <string> query;
+    height: 40px;
+    Rectangle {
+        x: -10px;
+        width: root.width + 20px;
+        border-radius: 9px;
+        background: ta.has-hover || remove.has-hover ? AppTheme.fill : transparent;
+        animate background { duration: 120ms; }
+    }
+    ta := TouchArea {
+        clicked => {
+            AppState.search-query = root.query;
+            AppState.search-fill-seq += 1;
+            AppState.commit-search(root.query);
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            VCenter {
+                Image {
+                    source: @image-url("../icons/clock.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: AppTheme.text-3;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.query;
+                color: AppTheme.text;
+                font-size: 13.5px;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            VCenter {
+                remove := IconButton {
+                    icon: @image-url("../icons/close.svg");
+                    size: 26px;
+                    icon-size: 13px;
+                    tooltip: "Remove";
+                    opacity: ta.has-hover || self.has-hover || self.has-focus ? 1 : 0;
+                    animate opacity { duration: 120ms; }
+                    clicked => { AppState.remove-recent-search(root.query); }
+                }
+            }
+        }
+    }
+}
+
+// The search field is in the sidebar; this page shows results, or recent
+// searches while the query is empty.
+export component SearchPage inherits Rectangle {
+    property <bool> has-results: AppState.search-tracks.length > 0 || AppState.search-artists.length > 0
+        || AppState.search-albums.length > 0 || AppState.search-playlists.length > 0;
+    property <string> filter: AppState.search-filter;
+    property <int> filter-index: root.filter == "tracks" ? 1 : (root.filter == "artists" ? 2
+        : (root.filter == "albums" ? 3 : (root.filter == "playlists" ? 4 : 0)));
+    property <bool> has-top: AppState.search-top.length > 0;
+    // Tracks in the overview: four beside the top result, five without one.
+    property <int> overview-tracks: root.has-top ? 4 : 5;
+
+    sv := SmoothScroll {
+        main: true;
+        visible: AppState.search-query != "";
+        bar-top: Page.toolbar;
+        content-height: content.preferred-height;
+
+        content := VerticalLayout {
+            alignment: start;
+            width: parent.width;
+            padding: Page.margin;
+            padding-top: Page.top;
+            spacing: 30px;
+
+            VerticalLayout {
+                spacing: 18px;
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: "Results for";
+                        color: AppTheme.text-2;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+                    LargeTitle {
+                        text: "“" + AppState.search-query + "”";
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Segmented {
+                        labels: ["All", "Songs", "Artists", "Albums", "Playlists"];
+                        current: root.filter-index;
+                        selected(i) => {
+                            AppState.search-filter = i == 1 ? "tracks" : (i == 2 ? "artists" : (i == 3 ? "albums" : (i == 4 ? "playlists" : "all")));
+                            sv.reset();
+                        }
+                    }
+                }
+            }
+
+            if AppState.search-loading && !root.has-results: SkeletonRows { }
+            if AppState.search-loading && !root.has-results: SkeletonShelf { round: true; }
+
+            if !AppState.search-loading && !root.has-results: Rectangle {
+                height: 280px;
+                PageMessage {
+                    width: parent.width;
+                    icon: @image-url("../icons/search.svg");
+                    title: "No results for “" + AppState.search-query + "”";
+                    text: "Check the spelling, or try fewer or different words.";
+                }
+            }
+
+            // Overview (filter "all")
+            if root.filter == "all" && AppState.search-tracks.length > 0: HorizontalLayout {
+                spacing: 28px;
+                if root.has-top: VerticalLayout {
+                    width: Math.min(360px, parent.width * 0.42);
+                    alignment: start;
+                    spacing: 12px;
+                    SectionTitle { text: "Top Result"; }
+                    TopResultCard {
+                        item: AppState.search-top[0];
+                        open => {
+                            if AppState.search-top[0].kind == "track" {
+                                AppState.play-item(AppState.search-top[0].uri);
+                            } else {
+                                AppState.navigate(AppState.search-top[0].kind, AppState.search-top[0].id);
+                            }
+                        }
+                        play => { AppState.play-item(AppState.search-top[0].uri); }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    spacing: 12px;
+                    SectionTitle { text: "Songs"; }
+                    VerticalLayout {
+                        for t[i] in AppState.search-tracks: TrackRowView {
+                            visible: i < root.overview-tracks;
+                            height: i < root.overview-tracks ? 52px : 0px;
+                            track: t;
+                            show-album: !root.has-top;
+                            current: t.uri == AppState.np-uri;
+                            play => { AppState.play-in-list("search", i); }
+                        }
+                    }
+                }
+            }
+            if root.filter == "all" && AppState.search-artists.length > 0: Shelf {
+                title: "Artists";
+                items: AppState.search-artists;
+                open(it) => { AppState.navigate(it.kind, it.id); }
+                play(it) => { AppState.play-item(it.uri); }
+            }
+            if root.filter == "all" && AppState.search-albums.length > 0: Shelf {
+                title: "Albums";
+                items: AppState.search-albums;
+                open(it) => { AppState.navigate(it.kind, it.id); }
+                play(it) => { AppState.play-item(it.uri); }
+            }
+            if root.filter == "all" && AppState.search-playlists.length > 0: Shelf {
+                title: "Playlists";
+                items: AppState.search-playlists;
+                open(it) => { AppState.navigate(it.kind, it.id); }
+                play(it) => { AppState.play-item(it.uri); }
+            }
+
+            // Single type: full list with "load more"
+            if root.filter == "tracks" && AppState.search-tracks.length > 0: VerticalLayout {
+                for t[i] in AppState.search-tracks: TrackRowView {
+                    track: t;
+                    current: t.uri == AppState.np-uri;
+                    play => { AppState.play-in-list("search", i); }
+                }
+                if AppState.search-more-tracks: MoreResults { }
+            }
+            if root.filter == "artists" && AppState.search-artists.length > 0: VerticalLayout {
+                spacing: 16px;
+                CardGrid {
+                    items: AppState.search-artists;
+                    open(it) => { AppState.navigate(it.kind, it.id); }
+                    play(it) => { AppState.play-item(it.uri); }
+                }
+                if AppState.search-more-artists: MoreResults { }
+            }
+            if root.filter == "albums" && AppState.search-albums.length > 0: VerticalLayout {
+                spacing: 16px;
+                CardGrid {
+                    items: AppState.search-albums;
+                    open(it) => { AppState.navigate(it.kind, it.id); }
+                    play(it) => { AppState.play-item(it.uri); }
+                }
+                if AppState.search-more-albums: MoreResults { }
+            }
+            if root.filter == "playlists" && AppState.search-playlists.length > 0: VerticalLayout {
+                spacing: 16px;
+                CardGrid {
+                    items: AppState.search-playlists;
+                    open(it) => { AppState.navigate(it.kind, it.id); }
+                    play(it) => { AppState.play-item(it.uri); }
+                }
+                if AppState.search-more-playlists: MoreResults { }
+            }
+
+            // The chosen type has nothing, but others do.
+            if root.has-results && ((root.filter == "tracks" && AppState.search-tracks.length == 0)
+                || (root.filter == "artists" && AppState.search-artists.length == 0)
+                || (root.filter == "albums" && AppState.search-albums.length == 0)
+                || (root.filter == "playlists" && AppState.search-playlists.length == 0)): Text {
+                text: "Nothing of this kind matches. Try “All”.";
+                color: AppTheme.text-2;
+                font-size: 13.5px;
+                font-weight: 500;
+            }
+        }
+    }
+
+    // Before anything is typed: the recent searches.
+    if AppState.search-query == "" && AppState.recent-searches.length > 0: VerticalLayout {
+        alignment: start;
+        padding: Page.margin;
+        padding-top: Page.top;
+        spacing: 20px;
+        LargeTitle { text: "Search"; }
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                height: 28px;
+                Caption {
+                    horizontal-stretch: 1;
+                    text: "Recent Searches";
+                    vertical-alignment: center;
+                }
+                LinkText {
+                    text: "Clear";
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    clicked => { AppState.clear-recent-searches(); }
+                }
+            }
+            for q in AppState.recent-searches: RecentSearch {
+                query: q;
+            }
+        }
+    }
+
+    // ...or, with no history, a simple prompt.
+    if AppState.search-query == "" && AppState.recent-searches.length == 0: VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        padding-bottom: 40px;
+        HorizontalLayout {
+            alignment: center;
+            padding-bottom: 12px;
+            Rectangle {
+                width: 64px;
+                height: 64px;
+                border-radius: 32px;
+                background: AppTheme.fill;
+                Image {
+                    source: @image-url("../icons/search.svg");
+                    width: 28px;
+                    height: 28px;
+                    colorize: AppTheme.text-2;
+                }
+            }
+        }
+        Text {
+            text: "Search Spotfox";
+            color: AppTheme.text;
+            font-size: 19px;
+            font-weight: 700;
+            letter-spacing: -0.3px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Find songs, artists, albums and playlists.";
+            color: AppTheme.text-2;
+            font-size: 13.5px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+    }
+
+    StickyHeader {
+        solidity: AppState.search-query == "" ? 0 : sv.scroll-y / 56px;
+        title: "“" + AppState.search-query + "”";
+    }
+}

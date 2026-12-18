@@ -1,0 +1,169 @@
+// The home page: greeting, shortcuts and shelves.
+
+import { AppTheme, AppState, CardItem } from "../globals.slint";
+import {
+    PlayButton, Cover, Shelf, TrackRowView, StickyHeader, SectionTitle, VCenter, SmoothScroll,
+    SkeletonRows, SkeletonShelf, SkeletonTiles
+} from "../widgets.slint";
+import { Page, LargeTitle } from "common.slint";
+
+component Shortcut inherits Rectangle {
+    in property <CardItem> item;
+    callback open();
+    callback play();
+    height: 56px;
+    border-radius: 10px;
+    background: ta.has-hover ? AppTheme.fill-hover : AppTheme.fill;
+    animate background { duration: 140ms; }
+    ta := TouchArea {
+        clicked => { root.open(); }
+        HorizontalLayout {
+            padding: 6px;
+            padding-right: 10px;
+            spacing: 12px;
+            Cover {
+                width: 44px;
+                radius: 6px;
+                source: root.item.cover;
+                liked-tile: root.item.kind == "liked";
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.item.title;
+                color: AppTheme.text;
+                font-size: 13.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            VCenter {
+                shortcut-play := PlayButton {
+                    size: 30px;
+                    opacity: ta.has-hover || shortcut-play.has-focus ? 1 : 0;
+                    tooltip: "Play";
+                    animate opacity { duration: 140ms; }
+                    clicked => { root.play(); }
+                }
+            }
+        }
+    }
+}
+
+component ShortcutGrid inherits Rectangle {
+    in property <[CardItem]> items;
+    property <int> cols: root.width > 960px ? 4 : (root.width > 620px ? 3 : 2);
+    property <length> gap: 10px;
+    property <int> count: Math.min(root.items.length, root.cols * 2);
+    property <int> rows: Math.ceil(root.count / root.cols);
+    property <length> tile-w: (root.width - (root.cols - 1) * root.gap) / root.cols;
+    height: Math.max(0px, root.rows * (56px + root.gap) - root.gap);
+
+    for it[i] in root.items: Shortcut {
+        visible: i < root.cols * 2;
+        x: Math.mod(i, root.cols) * (root.tile-w + root.gap);
+        y: Math.floor(i / root.cols) * (56px + root.gap);
+        width: root.tile-w;
+        item: it;
+        open => { AppState.navigate(it.kind, it.id); }
+        play => { AppState.play-item(it.uri); }
+    }
+}
+
+export component HomePage inherits Rectangle {
+    sv := SmoothScroll {
+        main: true;
+        bar-top: Page.toolbar;
+        content-height: content.preferred-height;
+
+        content := VerticalLayout {
+            alignment: start;
+            width: parent.width;
+            padding: Page.margin;
+            padding-top: Page.top;
+            spacing: 34px;
+
+            VerticalLayout {
+                spacing: 22px;
+                VerticalLayout {
+                    spacing: 4px;
+                    LargeTitle {
+                        text: AppState.greeting + (AppState.user-name != "" ? ", " + AppState.user-name : "");
+                    }
+                    Text {
+                        text: "Pick up where you left off.";
+                        color: AppTheme.text-2;
+                        font-size: 14px;
+                        font-weight: 500;
+                    }
+                }
+
+                if AppState.home-shortcuts.length > 0: ShortcutGrid {
+                    items: AppState.home-shortcuts;
+                }
+                if AppState.home-loading && AppState.home-shortcuts.length == 0: SkeletonTiles { }
+            }
+
+            if AppState.home-loading && AppState.home-recent.length == 0: SkeletonShelf { }
+            if AppState.home-loading && AppState.home-tracks.length == 0: SkeletonRows { }
+
+            if AppState.home-recent.length > 0: Shelf {
+                title: "Recently Played";
+                items: AppState.home-recent;
+                open(it) => { AppState.navigate(it.kind, it.id); }
+                play(it) => { AppState.play-item(it.uri); }
+            }
+
+            if AppState.home-mixes-1.length > 0: Shelf {
+                title: AppState.home-mixes-1-title;
+                items: AppState.home-mixes-1;
+                open(it) => { AppState.navigate(it.kind, it.id); }
+                play(it) => { AppState.play-item(it.uri); }
+            }
+
+            if AppState.home-tracks.length > 0: VerticalLayout {
+                spacing: 8px;
+                SectionTitle { text: "Your Top Tracks"; }
+                VerticalLayout {
+                    for t[i] in AppState.home-tracks: TrackRowView {
+                        track: t;
+                        current: t.uri == AppState.np-uri;
+                        play => { AppState.play-in-list("home", i); }
+                    }
+                }
+            }
+
+            if AppState.home-mixes-2.length > 0: Shelf {
+                title: AppState.home-mixes-2-title;
+                items: AppState.home-mixes-2;
+                open(it) => { AppState.navigate(it.kind, it.id); }
+                play(it) => { AppState.play-item(it.uri); }
+            }
+
+            if AppState.home-artists.length > 0: Shelf {
+                title: "Your Top Artists";
+                items: AppState.home-artists;
+                open(it) => { AppState.navigate(it.kind, it.id); }
+                play(it) => { AppState.play-item(it.uri); }
+            }
+
+            if AppState.home-mixes-3.length > 0: Shelf {
+                title: AppState.home-mixes-3-title;
+                items: AppState.home-mixes-3;
+                open(it) => { AppState.navigate(it.kind, it.id); }
+                play(it) => { AppState.play-item(it.uri); }
+            }
+
+            if AppState.home-playlists.length > 0: Shelf {
+                title: "Your Playlists";
+                items: AppState.home-playlists;
+                open(it) => { AppState.navigate(it.kind, it.id); }
+                play(it) => { AppState.play-item(it.uri); }
+            }
+        }
+    }
+
+    StickyHeader {
+        solidity: sv.scroll-y / 56px;
+        title: "Home";
+    }
+}

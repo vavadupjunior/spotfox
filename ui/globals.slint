@@ -1,0 +1,598 @@
+// Data shared between the UI and the Rust backend.
+
+export struct TrackRow {
+    uri: string,
+    id: string,
+    title: string,
+    artists: string,
+    artist-id: string,
+    album: string,
+    album-id: string,
+    duration: string,
+    cover: image,
+    cover-url: string,
+    explicit: bool,
+    number: int,
+    added: string,     // displayed date added (Liked Songs)
+    plays: string,     // displayed play count (an artist's popular tracks)
+}
+
+export struct CardItem {
+    id: string,
+    uri: string,
+    kind: string,      // playlist | album | artist | liked
+    title: string,
+    subtitle: string,
+    cover: image,
+    cover-url: string,
+    round: bool,
+}
+
+export struct NavEntry {
+    id: string,
+    uri: string,
+    kind: string,
+    title: string,
+    subtitle: string,
+    cover: image,
+    cover-url: string,
+}
+
+export struct ThemeInfo {
+    name: string,
+    canvas: color,
+    bg: color,
+    surface: color,
+    accent: color,
+    text: color,
+    dark: bool,
+    scene: string,     // the theme's animated scene, or "" (see scenes.slint)
+}
+
+export struct LyricLine {
+    text: string,
+    start-ms: int,
+    end-ms: int,
+}
+
+// Design tokens. The window is a canvas (sidebar and player sit on it) holding
+// one raised sheet (the page content). A theme only supplies the palette; every
+// other color is derived from it, so custom themes need no per-state colors.
+export global AppTheme {
+    // Palette, set by the backend (theme.rs) or the preview.
+    in-out property <bool> dark: true;
+    in-out property <color> sidebar: #0b0c10;        // canvas: window chrome
+    in-out property <color> bg: #111217;             // sheet: content background
+    in-out property <color> surface: #1b1d24;        // raised: menus, dialogs, tooltips
+    in-out property <color> surface-hover: #24272f;
+    in-out property <color> text: #f2f3f6;
+    in-out property <color> text-muted: #a3a9b5;
+    in-out property <color> accent: #8b9bff;         // tint for state: playing, liked, on
+    in-out property <color> accent-text: #0d1020;
+    in-out property <color> border: #1d2027;
+    // Ambient glows on the canvas (0 = none, the default).
+    in-out property <color> glow-a: #6d6d75;
+    in-out property <color> glow-b: #4a4a52;
+    in-out property <float> glow-strength: 0;
+    // Animated scene drawn on the canvas and, fainter, under the sheet; "" = none.
+    // Scene names and drawing: scenes.slint. Colors come from text, accent, glow-a, glow-b.
+    in-out property <string> scene: "";
+    // 0..1, ramped up by the backend when a scene fades in.
+    in-out property <float> scene-strength: 1;
+
+    in-out property <length> radius: 12px;
+    out property <string> font: "Inter";
+
+    // Roles
+    out property <color> canvas: sidebar;
+    out property <color> sheet: bg;
+    out property <color> raised: surface;
+    out property <color> text-2: text-muted;
+    out property <color> text-3: text-muted.with-alpha(dark ? 0.62 : 0.7);
+
+    // Primary actions are monochrome "ink": the text color, inverted.
+    out property <color> ink: text;
+    out property <color> ink-text: bg;
+
+    // Neutral control fills, tinted by the text color so they follow the theme.
+    out property <color> fill: text.with-alpha(dark ? 0.06 : 0.045);
+    out property <color> fill-hover: text.with-alpha(dark ? 0.10 : 0.075);
+    out property <color> fill-pressed: text.with-alpha(dark ? 0.14 : 0.11);
+    out property <color> fill-strong: text.with-alpha(dark ? 0.16 : 0.13);
+
+    // Hairlines.
+    out property <color> separator: text.with-alpha(dark ? 0.08 : 0.09);
+    out property <color> edge: text.with-alpha(dark ? 0.09 : 0.08);
+
+    // Selected row in the sidebar or a segmented control: a lighter pill in
+    // the dark, a raised white one in the light.
+    out property <color> selection: dark ? text.with-alpha(0.10) : surface;
+    out property <color> selection-shadow: dark ? #00000000 : #0000001f;
+
+    // Shadows under raised surfaces and artwork.
+    out property <color> shadow: dark ? #00000080 : #00000026;
+    out property <color> shadow-soft: dark ? #00000055 : #00000014;
+
+    out property <color> danger: dark ? #ff5a52 : #e5372e;
+    out property <color> focus: accent.with-alpha(0.65);
+}
+
+// Clock for animated scenes. Each element takes its phase as a modulo of its own
+// period, so nothing drifts over long sessions.
+// Not driven by animation-tick(): on a 240/360 Hz display that would redraw the
+// whole window at that rate. AppWindow advances it with a fixed-rate timer, only
+// while a scene is visible and animated.
+export global SceneClock {
+    in-out property <duration> now: 0ms;
+    // The valley scene moves slowly: 30 fps is enough and halves the work.
+    out property <duration> step: AppTheme.scene == "valley" ? 33ms : 16ms;
+    // Real time since launch, from the backend. Returns -1 in the preview, where
+    // the clock advances in fixed steps instead.
+    callback wall() -> duration;
+    wall() => { return -1ms; }
+}
+
+// Toolbar state shared between a page and the window. The top strip drags the
+// window, so its buttons are drawn by the window above that strip, not by the page.
+export global Chrome {
+    // The artist page has scrolled: its play button moves into the toolbar.
+    in-out property <bool> artist-play: false;
+    // Artist page expansions (all ten tracks, full bio) and the artist they belong
+    // to. Kept here so going back from an album restores the same page height,
+    // hence the same scroll position.
+    in-out property <string> artist-for;
+    in-out property <bool> artist-all-tracks: false;
+    in-out property <bool> artist-full-bio: false;
+}
+
+export global AppState {
+    // Navigation
+    in-out property <string> page: "loading";
+    in-out property <bool> can-go-back: false;
+    in-out property <int> nav-seq: 0;
+    // Screenshot mode: entrance animations show their final state at once.
+    // Never set by the app itself.
+    in-out property <bool> still: false;
+    // Scroll offset of the current page in px, updated by its scroll area; the
+    // backend records it when leaving the page.
+    in-out property <float> page-scroll: 0;
+    // Initial scroll of the page being shown, in px: 0, or the recorded offset
+    // when going back.
+    in-out property <float> restore-scroll: 0;
+    in-out property <string> active-id;
+
+    // User
+    in-out property <string> user-name;
+    in-out property <image> user-image;
+    // "Edit Profile" draft. profile-picture: "" unchanged, "new" chosen, "removed".
+    in-out property <string> profile-picture;
+    in-out property <image> profile-preview;
+    in-out property <bool> profile-busy: false;
+    // Account plan: "Premium", "Free", or empty while not known yet.
+    in-out property <string> account-plan;
+
+    // How far a maximized window overflows the screen on each edge (measured by
+    // the backend); the UI insets itself by that much.
+    in-out property <length> window-bleed: 0px;
+
+    // "windows", "macos" or "linux". Picks the window buttons (native traffic
+    // lights on macOS, caption buttons on the right elsewhere) and shortcut labels.
+    in-out property <string> platform: "windows";
+    out property <bool> mac: self.platform == "macos";
+    // The shortcut modifier, as printed on the keyboard.
+    out property <string> mod-key: self.mac ? "⌘" : "Ctrl";
+
+    // Login
+    in-out property <string> login-status;
+    in-out property <bool> login-busy: false;
+
+    // Sidebar
+    in-out property <[NavEntry]> playlists;
+    in-out property <int> liked-count;
+    // Playlists the user can add tracks to (their own).
+    in-out property <[NavEntry]> my-playlists;
+
+    // Modal dialog: "" (none), "create-playlist", "edit-playlist", "delete-playlist",
+    // "edit-profile" or "shortcuts".
+    in-out property <string> dialog;
+    // Track to add to the playlist being created ("" for none).
+    in-out property <string> dialog-track-uri;
+    // The playlist targeted by "Edit Details" and "Delete": the one on the
+    // displayed page, or the one right-clicked in the sidebar.
+    in-out property <string> dialog-playlist-id;
+    in-out property <string> dialog-playlist-title;
+    in-out property <string> dialog-playlist-description;
+
+    // Home
+    in-out property <string> greeting: "Good evening";
+    in-out property <[CardItem]> home-shortcuts;
+    in-out property <[CardItem]> home-recent;
+    in-out property <[CardItem]> home-artists;
+    in-out property <[TrackRow]> home-tracks;
+    in-out property <[CardItem]> home-playlists;
+    // Up to three rows of personal mixes with Spotify's titles; empty rows are hidden.
+    in-out property <string> home-mixes-1-title;
+    in-out property <[CardItem]> home-mixes-1;
+    in-out property <string> home-mixes-2-title;
+    in-out property <[CardItem]> home-mixes-2;
+    in-out property <string> home-mixes-3-title;
+    in-out property <[CardItem]> home-mixes-3;
+    in-out property <bool> home-loading: true;
+
+    // Search
+    in-out property <string> search-query;
+    in-out property <int> search-focus-seq: 0;
+    in-out property <bool> search-loading: false;
+    in-out property <[TrackRow]> search-tracks;
+    in-out property <[CardItem]> search-artists;
+    in-out property <[CardItem]> search-albums;
+    in-out property <[CardItem]> search-playlists;
+    // Top result: zero or one card (kind "track": plays on click).
+    in-out property <[CardItem]> search-top;
+    // Displayed type: all | tracks | artists | albums | playlists (UI only).
+    in-out property <string> search-filter: "all";
+    // More results remain to be loaded for each type.
+    in-out property <bool> search-more-tracks: false;
+    in-out property <bool> search-more-artists: false;
+    in-out property <bool> search-more-albums: false;
+    in-out property <bool> search-more-playlists: false;
+    in-out property <bool> search-loading-more: false;
+    // Last committed searches, most recent first.
+    in-out property <[string]> recent-searches;
+    // Incremented to copy search-query into the input field.
+    in-out property <int> search-fill-seq: 0;
+
+    // Library
+    in-out property <string> library-filter: "all";
+    in-out property <[CardItem]> library-items;
+
+    // Collection (playlist, album, Liked Songs)
+    in-out property <string> coll-kind;
+    in-out property <string> coll-title;
+    in-out property <string> coll-subtitle;
+    in-out property <string> coll-meta;
+    in-out property <string> coll-uri;
+    in-out property <string> coll-id;
+    in-out property <image> coll-cover;
+    in-out property <color> coll-color: #3a3550;
+    in-out property <bool> coll-liked-tile: false;
+    in-out property <bool> coll-loading: false;
+    // Search within the displayed collection (reset on every page).
+    in-out property <string> coll-filter;
+    // Ctrl+F on a collection: puts the cursor in its search field.
+    in-out property <int> coll-filter-focus-seq: 0;
+    // Track lists in compact layout.
+    in-out property <bool> compact-rows: false;
+    // Playback speed (1 = normal): tempo and pitch together.
+    in-out property <float> np-speed: 1.0;
+    // The page failed to load: "offline" or "failed" ("" = all good).
+    in-out property <string> page-error;
+    in-out property <bool> coll-show-album: true;
+    in-out property <bool> coll-show-cover: true;
+    in-out property <[TrackRow]> coll-tracks;
+    // The user's own playlist: editable (details, deletion, removing tracks).
+    in-out property <bool> coll-owned: false;
+    // Someone else's album or playlist: can be added to the library.
+    in-out property <bool> coll-can-save: false;
+    in-out property <bool> coll-saved: false;
+    in-out property <string> coll-description;
+    // Liked Songs and playlists: "Date added" column (if the list has dates) and sorting.
+    in-out property <bool> coll-show-added: false;
+    // Albums: play count column for each track.
+    in-out property <bool> coll-show-plays: false;
+    in-out property <bool> coll-sortable: false;
+    in-out property <string> coll-sort: "added";   // added | title | artist | album | duration
+    in-out property <bool> coll-sort-reversed: false;
+
+    // Artist
+    in-out property <string> artist-name;
+    in-out property <string> artist-meta;
+    in-out property <string> artist-uri;
+    in-out property <image> artist-image;
+    in-out property <color> artist-color: #3a3550;
+    in-out property <bool> artist-loading: false;
+    // Popular tracks (ten at most), played with play-in-list("artist", i).
+    in-out property <[TrackRow]> artist-tracks;
+    in-out property <[CardItem]> artist-albums;
+    in-out property <[CardItem]> artist-singles;
+    // "Fans Also Like" and biography (plain text).
+    in-out property <[CardItem]> artist-related;
+    in-out property <string> artist-bio;
+    in-out property <bool> artist-following: false;
+
+    // Queue
+    in-out property <[TrackRow]> queue-now;
+    in-out property <[TrackRow]> queue-next;
+    in-out property <bool> queue-loading: false;
+
+    // Now playing
+    in-out property <bool> np-has-track: false;
+    in-out property <string> np-title;
+    in-out property <string> np-artists;
+    in-out property <string> np-artist-id;
+    in-out property <string> np-album-id;
+    in-out property <string> np-uri;
+    in-out property <string> np-context-uri;
+    in-out property <image> np-cover;
+    in-out property <color> np-color: #2a2840;
+    in-out property <bool> np-playing: false;
+    in-out property <bool> np-loading: false;
+    in-out property <int> np-position: 0;
+    // True when the backend drives np-position from the audio output; the UI then
+    // doesn't advance it itself. False in the preview.
+    in-out property <bool> np-clocked: false;
+    in-out property <int> np-duration: 0;
+    in-out property <float> np-volume: 0.5;
+    in-out property <bool> np-shuffle: false;
+    in-out property <int> np-repeat: 0; // 0 = off, 1 = context, 2 = track
+    in-out property <bool> np-liked: false;
+    // Real-time audio spectrum (0..1): bass, low mids, high mids, treble.
+    in-out property <float> spec-bass: 0;
+    in-out property <float> spec-low-mid: 0;
+    in-out property <float> spec-high-mid: 0;
+    in-out property <float> spec-treble: 0;
+    // Bumped by the backend whenever the set of liked tracks changes, so rows
+    // re-ask is-liked().
+    in-out property <int> likes-rev: 0;
+
+    // Lyrics of the current track, filled in by the backend.
+    in-out property <bool> lyrics-open: false;
+    in-out property <bool> lyrics-loading: false;
+    in-out property <bool> lyrics-available: false;
+    in-out property <bool> lyrics-synced: false;
+    in-out property <string> lyrics-source;
+    in-out property <[LyricLine]> lyrics-lines;
+    in-out property <int> lyrics-active: 0;
+
+    // Settings
+    in-out property <[ThemeInfo]> themes;
+    in-out property <string> current-theme;
+    in-out property <bool> dynamic-accent: false;
+    in-out property <int> bitrate: 320;
+    // Streaming quality: 0 = automatic, 96/160/320 kbps or 1000 = Lossless.
+    in-out property <int> audio-quality: 0;
+    in-out property <bool> normalization: true;
+    in-out property <string> device-name;
+    in-out property <bool> eq-enabled: false;
+    in-out property <float> eq-preamp: 0.0;
+    in-out property <string> eq-preset: "flat";
+    in-out property <string> eq-preset-label: "No adjustment";
+    in-out property <float> eq-band-0: 0.0;
+    in-out property <float> eq-band-1: 0.0;
+    in-out property <float> eq-band-2: 0.0;
+    in-out property <float> eq-band-3: 0.0;
+    in-out property <float> eq-band-4: 0.0;
+    in-out property <float> eq-band-5: 0.0;
+    in-out property <string> version;
+
+    // Notifications
+    in-out property <string> toast-text;
+    in-out property <bool> toast-visible: false;
+
+    // Actions sent to the backend
+    callback navigate(string /* kind */, string /* id */);
+    callback go-back();
+    callback search(string);
+    // Enter in the field: immediate search, saved to recent searches.
+    callback commit-search(string);
+    callback search-more();
+    callback remove-recent-search(string);
+    callback clear-recent-searches();
+    callback play-in-list(string /* list */, int /* index */);
+    callback play-item(string /* context uri */);
+    callback toggle-play();
+    callback next();
+    callback prev();
+    callback seek(int);
+    callback seek-lyric(int);
+    callback set-volume(float);
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback toggle-like();
+    callback toggle-lyrics();
+    callback like-uri(string);
+    callback queue-uri(string);
+    callback copy-link(string /* uri */);
+    callback save-track(string /* uri */, string /* suggested name */);
+    // Library
+    callback toggle-coll-saved();
+    callback toggle-follow-artist();
+    // Opens the create dialog (handled here, without the backend).
+    callback open-create-playlist(string /* track to add to it, or "" */);
+    callback create-playlist(string /* name */, string /* description */, string /* track to add to it, or "" */);
+    callback save-playlist-details(string /* id */, string /* name */, string /* description */);
+    callback delete-playlist(string /* id */);
+    // Profile: choose a new picture (a file dialog), then save the draft.
+    callback pick-profile-picture();
+    callback save-profile(string /* name */, string /* picture: "", "new" or "removed" */);
+    // Removes a followed playlist (not one's own) from the library.
+    callback remove-playlist(string /* id */);
+    callback add-to-playlist(string /* track uri */, string /* playlist id */);
+    callback remove-from-playlist(string /* track uri */);
+    // Picking the current sort key reverses the order.
+    callback sort-collection(string /* key */);
+    callback set-theme(string);
+    callback set-dynamic-accent(bool);
+    callback set-bitrate(int);
+    callback set-audio-quality(int);
+    callback set-normalization(bool);
+    callback set-eq-enabled(bool);
+    callback set-eq-preamp(float);
+    callback set-eq-band(int, float);
+    callback set-eq-preset(string);
+    callback reset-eq();
+    callback filter-collection(string);
+    callback set-compact-rows(bool);
+    callback set-speed(float);
+    callback retry();
+
+    callback set-library-filter(string);
+    callback open-themes-folder();
+
+    // Start menu (app menu on Linux) and desktop shortcuts. Not on macOS.
+    in-out property <bool> shortcuts-supported: false;
+    in-out property <string> shortcut-menu-name: "Start menu";
+    in-out property <bool> shortcut-menu: false;
+    in-out property <bool> shortcut-desktop: false;
+    // Where Spotfox runs from: "temporary" (no shortcuts possible), "downloads" or "".
+    in-out property <string> shortcuts-location;
+    // (menu, desktop, answer to the one-time offer)
+    callback set-shortcuts(bool, bool, bool);
+    callback dismiss-shortcuts();
+    callback login();
+    callback open-url(string);
+    callback notify(string);
+    callback logout();
+    pure callback format-time(int) -> string;
+    // Is this track in Liked Songs? (uri, likes-rev). The backend can override it.
+    pure callback is-liked(string, int) -> bool;
+    // Does the playlist belong to the user? (id, number of their playlists,
+    // so it is re-evaluated when the library changes).
+    pure callback owns-playlist(string, int) -> bool;
+
+    public function open-playlist-dialog(dialog: string, id: string, title: string, description: string) {
+        self.dialog-playlist-id = id;
+        self.dialog-playlist-title = title;
+        self.dialog-playlist-description = description;
+        self.dialog = dialog;
+    }
+    // Opens "Edit Profile" on a fresh draft.
+    public function open-profile-dialog() {
+        self.profile-picture = "";
+        self.profile-preview = self.user-image;
+        self.profile-busy = false;
+        self.dialog = "edit-profile";
+    }
+    // Number with thousands separators (1,284). Implemented here, without the backend.
+    pure callback format-count(int) -> string;
+
+    // Default handlers for the preview (no account). The Rust backend replaces each one.
+    navigate(kind, id) => {
+        self.page = (kind == "liked" || kind == "playlist" || kind == "album") ? "collection" : kind;
+        self.active-id = kind == "liked" ? "liked" : id;
+        self.can-go-back = kind != "home";
+        self.nav-seq += 1;
+    }
+    go-back() => {
+        self.page = "home";
+        self.active-id = "";
+        self.can-go-back = false;
+        self.nav-seq += 1;
+    }
+    search(q) => { self.search-query = q; }
+    commit-search(q) => { self.search-query = q; }
+    search-more() => { self.search-more-tracks = false; }
+    remove-recent-search(q) => { self.notify("Removed from recent searches"); }
+    clear-recent-searches() => { self.recent-searches = []; }
+    play-in-list(list, index) => { self.np-playing = true; self.np-position = 0; }
+    play-item(uri) => { self.np-playing = true; self.np-position = 0; self.np-context-uri = uri; }
+    toggle-play() => { self.np-playing = !self.np-playing; }
+    next() => { self.np-position = 0; }
+    prev() => { self.np-position = 0; }
+    seek(ms) => { self.np-position = ms; }
+    seek-lyric(ms) => { self.np-position = ms; self.np-playing = true; }
+    set-volume(v) => { self.np-volume = v; }
+    toggle-shuffle() => { self.np-shuffle = !self.np-shuffle; }
+    cycle-repeat() => { self.np-repeat = Math.mod(self.np-repeat + 1, 3); }
+    toggle-like() => { self.np-liked = !self.np-liked; }
+    toggle-lyrics() => { self.lyrics-open = !self.lyrics-open; }
+    like-uri(uri) => {
+        if uri != "" && uri == self.np-uri { self.np-liked = !self.np-liked; }
+        self.notify("Liked Songs updated");
+    }
+    // Preview: every track on the Liked Songs page counts as liked, plus the current
+    // track if np-liked.
+    is-liked(uri, rev) => {
+        return (self.page == "collection" && self.active-id == "liked")
+            || (uri != "" && uri == self.np-uri && self.np-liked);
+    }
+    queue-uri(uri) => { self.notify("Added to queue"); }
+    copy-link(uri) => { self.notify("Link copied"); }
+    save-track(uri, name) => { self.notify("Saving " + name); }
+    toggle-coll-saved() => {
+        self.coll-saved = !self.coll-saved;
+        self.notify(self.coll-saved ? "Saved to Your Library" : "Removed from Your Library");
+    }
+    toggle-follow-artist() => { self.artist-following = !self.artist-following; }
+    open-create-playlist(uri) => {
+        self.dialog-track-uri = uri;
+        self.dialog = "create-playlist";
+    }
+    create-playlist(name, description, uri) => {
+        self.dialog = "";
+        self.notify(uri == "" ? "Created " + name : "Added to " + name);
+    }
+    owns-playlist(id, n) => { return id != ""; }
+    remove-playlist(id) => { self.notify("Removed from Your Library"); }
+    save-playlist-details(id, name, description) => {
+        self.coll-title = name;
+        self.coll-description = description;
+        self.coll-subtitle = description;
+        self.dialog = "";
+    }
+    delete-playlist(id) => { self.dialog = ""; self.notify("Removed from Your Library"); }
+    save-profile(name, picture) => {
+        self.user-name = name;
+        if picture == "removed" {
+            self.user-image = @image-url("");
+        }
+        self.dialog = "";
+        self.notify("Profile updated");
+    }
+    add-to-playlist(uri, id) => { self.notify("Added to playlist"); }
+    remove-from-playlist(uri) => { self.notify("Removed from this playlist"); }
+    sort-collection(key) => {
+        if key == self.coll-sort {
+            self.coll-sort-reversed = !self.coll-sort-reversed;
+        } else {
+            self.coll-sort = key;
+            self.coll-sort-reversed = false;
+        }
+    }
+    set-theme(name) => { self.current-theme = name; }
+    set-dynamic-accent(v) => { self.dynamic-accent = v; }
+    set-bitrate(b) => { self.bitrate = b; }
+    set-audio-quality(q) => { self.audio-quality = q; }
+    set-normalization(v) => { self.normalization = v; }
+    set-eq-enabled(v) => { self.eq-enabled = v; }
+    set-eq-preamp(v) => { self.eq-preamp = v; self.eq-preset = "custom"; }
+    set-eq-band(i, v) => {
+        if (i == 0) { self.eq-band-0 = v; }
+        if (i == 1) { self.eq-band-1 = v; }
+        if (i == 2) { self.eq-band-2 = v; }
+        if (i == 3) { self.eq-band-3 = v; }
+        if (i == 4) { self.eq-band-4 = v; }
+        if (i == 5) { self.eq-band-5 = v; }
+        self.eq-preset = "custom";
+        self.eq-preset-label = "Custom";
+    }
+    set-eq-preset(id) => { self.eq-preset = id; self.eq-enabled = true; }
+    filter-collection(q) => { self.coll-filter = q; }
+    set-compact-rows(on) => { self.compact-rows = on; }
+    set-speed(v) => { self.np-speed = v; }
+    retry() => { self.page-error = ""; }
+    reset-eq() => {
+        self.eq-band-0 = 0.0;
+        self.eq-band-1 = 0.0;
+        self.eq-band-2 = 0.0;
+        self.eq-band-3 = 0.0;
+        self.eq-band-4 = 0.0;
+        self.eq-band-5 = 0.0;
+        self.eq-preamp = 0.0;
+        self.eq-preset = "flat";
+        self.eq-preset-label = "No adjustment";
+    }
+
+    set-library-filter(f) => { self.library-filter = f; }
+    notify(text) => { self.toast-text = text; self.toast-visible = true; }
+    format-count(n) => {
+        if n < 1000 { return n; }
+        if n < 1000000 {
+            return Math.floor(n / 1000) + "," + (Math.mod(n, 1000) < 100 ? "0" : "") + (Math.mod(n, 1000) < 10 ? "0" : "") + Math.mod(n, 1000);
+        }
+        return Math.floor(n / 1000000) + "," + (Math.mod(Math.floor(n / 1000), 1000) < 100 ? "0" : "") + (Math.mod(Math.floor(n / 1000), 1000) < 10 ? "0" : "") + Math.mod(Math.floor(n / 1000), 1000) + "," + (Math.mod(n, 1000) < 100 ? "0" : "") + (Math.mod(n, 1000) < 10 ? "0" : "") + Math.mod(n, 1000);
+    }
+    format-time(ms) => {
+        return Math.floor(ms / 60000) + ":" + (Math.mod(Math.floor(ms / 1000), 60) < 10 ? "0" : "") + Math.mod(Math.floor(ms / 1000), 60);
+    }
+}

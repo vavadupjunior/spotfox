@@ -1,0 +1,610 @@
+// Theme scenes: snow, aurora, petals, fireflies, rain, hearts, and valley
+// (the Evergreen theme's landscape).
+//
+// A scene fills a window-sized "world". It is drawn at full strength on the
+// canvas and again, dimmed and aligned, under the sheet's content, so the two
+// copies line up.
+//
+// All motion is a pure function of SceneClock.now and the element index (no
+// state), so both copies show exactly the same thing. Colors come from the theme
+// palette (text, accent, glow-a, glow-b), so custom themes can reuse a scene.
+
+import { AppTheme, SceneClock } from "globals.slint";
+import { ValleyData } from "scenes/valley_data.slint";
+
+// A scene element. Provides three fixed random draws (r1..r3) and, for things
+// that cross the window, a 0..1 phase over `period` and a `lane` column that
+// changes on each crossing.
+component Mote inherits Rectangle {
+    in property <int> n;
+    in property <int> salt;
+    in property <length> ww;
+    in property <length> wh;
+    in property <float> k;
+    in property <duration> period: 10s;
+
+    out property <float> r1: Math.mod(self.n * 0.618034 + self.salt * 0.37 + 0.11, 1);
+    out property <float> r2: Math.mod(self.n * 0.754878 + self.salt * 0.19 + 0.53, 1);
+    out property <float> r3: Math.mod(self.n * 0.569840 + self.salt * 0.71 + 0.29, 1);
+    out property <duration> at: SceneClock.now + self.period * self.r2;
+    out property <float> phase: Math.mod(self.at, self.period) / self.period;
+    out property <float> lane: Math.mod(self.r1 + Math.floor(self.at / self.period) * 0.381966, 1);
+
+    // One full turn every `p`, offset by `shift` turns.
+    protected pure function turn(p: duration, shift: float) -> angle {
+        return 360deg * (Math.mod(SceneClock.now, p) / p + shift);
+    }
+}
+
+// Element count for a window of this size (baseline: 1340 x 860).
+component Field inherits Rectangle {
+    in property <length> ww;
+    in property <length> wh;
+    in property <float> k;
+    out property <float> density: Math.max(0.7, Math.min(2.6, (self.ww / 1340px) * (self.wh / 860px)));
+    protected pure function turn(p: duration, shift: float) -> angle {
+        return 360deg * (Math.mod(SceneClock.now, p) / p + shift);
+    }
+}
+
+// Snow
+
+// Three depth layers: small slow flakes far away, big blurry ones up front.
+component Flake inherits Mote {
+    in property <color> tint;
+    property <length> size: self.salt == 0 ? 1.6px + 1.3px * self.r3
+        : (self.salt == 1 ? 2.8px + 1.9px * self.r1 : 6px + 5px * self.r3);
+    property <float> alpha: self.salt == 0 ? 0.30 + 0.20 * self.r1
+        : (self.salt == 1 ? 0.55 + 0.30 * self.r3 : 0.20 + 0.14 * self.r1);
+
+    period: (self.salt == 0 ? 27s : (self.salt == 1 ? 17s : 11s)) * (0.8 + 0.4 * self.r3);
+    x: self.lane * (self.ww + 140px) - 110px
+        + self.phase * (36px + self.salt * 34px)
+        + Math.sin(self.turn(5s + 4s * self.r1, self.r2)) * (5px + self.salt * 8px);
+    y: self.phase * (self.wh + 2 * self.size) - self.size;
+    width: self.size;
+    height: self.size;
+    border-radius: self.size / 2;
+    background: self.salt == 2
+        ? @radial-gradient(circle, root.tint.with-alpha(self.alpha * self.k) 0%, root.tint.with-alpha(self.alpha * self.k * 0.7) 32%, root.tint.with-alpha(0) 70%)
+        : root.tint.with-alpha(self.alpha * self.k);
+}
+
+component Snow inherits Field {
+    property <color> tint: AppTheme.dark ? #ffffff : AppTheme.text-muted;
+
+    // Snowdrifts at the bottom of the window: the player rests on them.
+    for hill in [
+        { at: 0.16, r: 1.05, top: 40px, a: 0.050 },
+        { at: 0.62, r: 1.45, top: 30px, a: 0.045 },
+        { at: 0.98, r: 0.80, top: 50px, a: 0.060 },
+    ]: Rectangle {
+        property <length> r: root.ww * hill.r;
+        x: root.ww * hill.at - self.r;
+        y: root.wh - hill.top;
+        width: 2 * self.r;
+        height: 2 * self.r;
+        border-radius: self.r;
+        background: root.tint.with-alpha(hill.a * root.k);
+    }
+
+    for i in Math.round(38 * root.density): Flake { n: i; salt: 0; ww: root.ww; wh: root.wh; k: root.k; tint: root.tint; }
+    for i in Math.round(24 * root.density): Flake { n: i; salt: 1; ww: root.ww; wh: root.wh; k: root.k; tint: root.tint; }
+    for i in Math.round(9 * root.density): Flake { n: i; salt: 2; ww: root.ww; wh: root.wh; k: root.k; tint: root.tint; }
+}
+
+// Aurora
+
+component Star inherits Mote {
+    property <length> size: 1px + 1.4px * self.r3 * self.r3;
+    x: self.r1 * self.ww;
+    y: self.r2 * self.wh;
+    width: self.size;
+    height: self.size;
+    border-radius: self.size / 2;
+    background: AppTheme.text.with-alpha(self.k * (0.25 + 0.45 * self.r3)
+        * (0.55 + 0.45 * Math.sin(self.turn(2.6s + 4.4s * self.r1, self.r2))));
+}
+
+// Occasional shooting star, at a different place each time.
+component ShootingStar inherits Rectangle {
+    in property <length> ww;
+    in property <length> wh;
+    in property <float> k;
+    in property <duration> every: 13s;
+    // Part of the sky it crosses, as a fraction of the height.
+    in property <float> sky: 0.22;
+    property <float> lap: Math.floor(SceneClock.now / root.every);
+    property <float> p: Math.mod(SceneClock.now, root.every) / 0.72s;
+
+    x: (0.12 + 0.66 * Math.mod(root.lap * 0.618034 + 0.2, 1)) * root.ww + 300px * root.p;
+    y: (0.04 + root.sky * Math.mod(root.lap * 0.381966 + 0.6, 1)) * root.wh + 128px * root.p;
+    width: 110px;
+    height: 1.6px;
+
+    Rectangle {
+        border-radius: 0.8px;
+        transform-rotation: 23deg;
+        visible: root.p < 1;
+        background: @linear-gradient(90deg, AppTheme.text.with-alpha(0) 0%, AppTheme.text.with-alpha(0.85 * root.k * Math.sin(Math.min(1, root.p) * 180deg)) 100%);
+    }
+}
+
+// A curtain: blurry rays laid along a wavy line. Each ray has a body in the
+// accent color and a fringe (glow-b) above it.
+component Aurora inherits Field {
+    property <int> rays: 24;
+    property <color> body: AppTheme.accent;
+    property <color> crown: AppTheme.glow-b;
+
+    for i in Math.round(64 * root.density): Star { n: i; ww: root.ww; wh: root.wh; k: root.k; }
+
+    for i in root.rays: Rectangle {
+        property <float> u: (i + 0.5) / root.rays;
+        property <length> cx: (self.u * 1.2 - 0.1) * root.ww;
+        property <length> base: root.wh * 0.20
+            + root.wh * 0.060 * Math.sin(self.u * 430deg + root.turn(71s, 0))
+            + root.wh * 0.030 * Math.sin(self.u * 1010deg - root.turn(43s, 0));
+        // Bright folds sliding along the curtain.
+        property <float> fold: (0.5 + 0.5 * Math.sin(self.u * 1500deg + root.turn(29s, 0)))
+            * (0.55 + 0.45 * Math.sin(self.u * 560deg - root.turn(37s, 0)));
+        property <float> glow: (0.22 + 0.78 * self.fold) * root.k;
+        property <length> s: root.wh * (0.30 + 0.16 * self.fold);
+
+        Rectangle {
+            x: parent.cx - self.width / 2;
+            y: parent.base - parent.s * 0.92;
+            width: parent.s;
+            height: parent.s;
+            transform-scale-x: 0.46;
+            background: @radial-gradient(circle, root.crown.with-alpha(0.26 * parent.glow) 0%, root.crown.with-alpha(0.10 * parent.glow) 35%, root.crown.with-alpha(0) 70%);
+        }
+        Rectangle {
+            x: parent.cx - self.width / 2;
+            y: parent.base - parent.s * 0.5;
+            width: parent.s;
+            height: parent.s;
+            transform-scale-x: 0.42;
+            background: @radial-gradient(circle, root.body.with-alpha(0.44 * parent.glow) 0%, root.body.with-alpha(0.17 * parent.glow) 34%, root.body.with-alpha(0) 70%);
+        }
+    }
+
+    ShootingStar { ww: root.ww; wh: root.wh; k: root.k; }
+}
+
+// Petals
+
+// Petal: two rounded corners, two sharp ones. Spins and flips as it falls,
+// drifting sideways.
+component Petal inherits Mote {
+    property <length> size: 9px + 8px * self.r1;
+    property <angle> sway: self.turn(4s + 3s * self.r3, self.r2);
+
+    period: 16s * (0.75 + 0.5 * self.r3);
+    x: self.lane * (self.ww + 380px) - 350px + self.phase * 320px + Math.sin(self.sway) * 28px;
+    y: self.phase * (self.wh + 60px) - 30px + Math.cos(self.sway) * 6px;
+    width: self.size;
+    height: self.size * 0.76;
+
+    Rectangle {
+        border-top-left-radius: root.size;
+        border-bottom-right-radius: root.size;
+        border-top-right-radius: root.size * 0.12;
+        border-bottom-left-radius: root.size * 0.12;
+        transform-rotation: root.turn(7s + 6s * root.r2, root.r1) * (root.r3 > 0.5 ? 1 : -1);
+        transform-scale-y: 0.28 + 0.72 * Math.abs(Math.sin(root.turn(3.4s + 2.6s * root.r1, root.r3)));
+        background: AppTheme.accent.mix(AppTheme.bg, 0.30 + 0.45 * root.r2)
+            .with-alpha((0.50 + 0.40 * root.r3) * root.k);
+    }
+}
+
+component Petals inherits Field {
+    for i in Math.round(30 * root.density): Petal { n: i; ww: root.ww; wh: root.wh; k: root.k; }
+}
+
+// Fireflies
+
+// Firefly: wanders around a point and lights up in bursts.
+component Firefly inherits Mote {
+    // Band where they live, as fractions of the height: from `top`, over `span`.
+    in property <float> top: 0.20;
+    in property <float> span: 0.76;
+    property <float> blink: Math.pow(Math.max(0, Math.sin(self.turn(3.4s + 3s * self.r3, self.r2))), 1.6);
+    property <float> glow: (0.10 + 0.90 * self.blink) * self.k;
+    property <length> halo: 46px + 22px * self.r1;
+    property <angle> a: self.turn(27s + 19s * self.r3, self.r1);
+    property <angle> b: self.turn(9s + 6s * self.r1, self.r2);
+    property <angle> c: self.turn(19s + 12s * self.r2, self.r3);
+
+    x: self.r1 * self.ww + 120px * Math.sin(self.a) + 36px * Math.sin(self.b) - self.halo / 2;
+    y: (self.top + self.span * self.r2) * self.wh + self.span * 84px * Math.sin(self.c) + 22px * Math.cos(self.b) - self.halo / 2;
+    width: self.halo;
+    height: self.halo;
+    background: @radial-gradient(circle, AppTheme.accent.with-alpha(0.42 * self.glow) 0%, AppTheme.accent.with-alpha(0.10 * self.glow) 30%, AppTheme.accent.with-alpha(0) 70%);
+
+    Rectangle {
+        width: 3.2px;
+        height: 3.2px;
+        border-radius: 1.6px;
+        background: AppTheme.accent.mix(#ffffff, 0.45).with-alpha(Math.min(1, 0.18 + 0.95 * parent.blink) * parent.k);
+    }
+}
+
+component Fireflies inherits Field {
+    // Ground-level mist, and two drifting sheets of haze.
+    Rectangle {
+        y: root.wh * 0.52;
+        height: root.wh * 0.48;
+        background: @linear-gradient(180deg, AppTheme.glow-a.with-alpha(0) 0%, AppTheme.glow-a.with-alpha(0.22 * root.k) 100%);
+    }
+    for veil in [
+        { y: 0.78, every: 97s, shift: 0.0, a: 0.11 },
+        { y: 0.90, every: 131s, shift: 0.4, a: 0.14 },
+    ]: Rectangle {
+        property <length> s: root.ww * 0.62;
+        x: root.ww * (0.5 + 0.34 * Math.sin(root.turn(veil.every, veil.shift))) - self.s / 2;
+        y: root.wh * veil.y - self.s / 2;
+        width: self.s;
+        height: self.s;
+        transform-scale-y: 0.20;
+        background: @radial-gradient(circle, AppTheme.glow-b.with-alpha(veil.a * root.k) 0%, AppTheme.glow-b.with-alpha(0) 70%);
+    }
+
+    for i in Math.round(26 * root.density): Firefly { n: i; ww: root.ww; wh: root.wh; k: root.k; }
+}
+
+// Rain
+
+// Background city lights: blurry discs with pulsing opacity.
+component Bokeh inherits Mote {
+    property <length> size: 80px + 130px * self.r3;
+    property <color> tint: Math.mod(self.n, 3) == 0 ? AppTheme.accent
+        : (Math.mod(self.n, 3) == 1 ? AppTheme.glow-a : AppTheme.glow-b);
+    property <float> a: (0.15 + 0.10 * self.r1) * (0.72 + 0.28 * Math.sin(self.turn(7s + 9s * self.r2, self.r1))) * self.k;
+
+    x: self.r1 * self.ww + 18px * Math.sin(self.turn(31s + 20s * self.r3, self.r2)) - self.size / 2;
+    y: (0.06 + 0.9 * self.r2) * self.wh + 12px * Math.sin(self.turn(23s + 14s * self.r1, self.r3)) - self.size / 2;
+    width: self.size;
+    height: self.size;
+    background: @radial-gradient(circle, self.tint.with-alpha(self.a) 0%, self.tint.with-alpha(self.a * 0.85) 34%, self.tint.with-alpha(0) 70%);
+}
+
+// A raindrop: a slanted streak, faster and sharper in the foreground.
+component Drop inherits Mote {
+    property <int> depth: Math.mod(self.n, 3);
+    property <length> len: 16px + 9px * self.depth + 10px * self.r1;
+
+    period: (self.depth == 0 ? 1.9s : (self.depth == 1 ? 1.4s : 1.05s)) * (0.85 + 0.3 * self.r3);
+    x: self.lane * (self.ww + self.wh * 0.2) - self.phase * self.wh * 0.194;
+    y: self.phase * (self.wh + 2 * self.len) - self.len;
+    width: 1px + 0.3px * self.depth;
+    height: self.len;
+
+    Rectangle {
+        border-radius: self.width / 2;
+        transform-rotation: 11deg;
+        background: @linear-gradient(180deg, AppTheme.text.with-alpha(0) 0%, AppTheme.text.with-alpha((0.10 + 0.07 * root.depth) * root.k) 100%);
+    }
+}
+
+component Rain inherits Field {
+    for i in Math.round(11 * root.density): Bokeh { n: i; salt: 3; ww: root.ww; wh: root.wh; k: root.k; }
+    for i in Math.round(66 * root.density): Drop { n: i; ww: root.ww; wh: root.wh; k: root.k; }
+}
+
+// Hearts
+
+// Hearts, sparkles and bubbles that rise with a little wobble.
+component Floaty inherits Mote {
+    property <int> kind: Math.mod(self.n, 3);
+    property <length> size: self.kind == 0 ? 11px + 10px * self.r1
+        : (self.kind == 1 ? 10px + 8px * self.r1 : 8px + 18px * self.r1);
+    property <angle> sway: self.turn(5s + 4s * self.r3, self.r2);
+    // Fades in at the bottom, fades out at the top.
+    property <float> a: Math.min(1, self.phase * 9) * Math.min(1, (1 - self.phase) * 4) * self.k;
+
+    period: 24s * (0.7 + 0.6 * self.r3);
+    x: self.lane * self.ww + Math.sin(self.sway) * (12px + 14px * self.r2) - self.size / 2;
+    y: self.wh + self.size - self.phase * (self.wh + 2 * self.size);
+    width: self.size;
+    height: self.size;
+
+    if root.kind == 0: Image {
+        source: @image-url("icons/heart.svg");
+        width: root.size;
+        height: root.size;
+        colorize: root.r2 > 0.5 ? AppTheme.accent : AppTheme.accent.mix(AppTheme.glow-a, 0.35);
+        opacity: (0.34 + 0.30 * root.r3) * root.a;
+        transform-rotation: Math.sin(root.sway) * 16deg;
+    }
+    if root.kind == 1: Image {
+        source: @image-url("icons/sparkle.svg");
+        width: root.size;
+        height: root.size;
+        colorize: AppTheme.dark ? AppTheme.glow-b : AppTheme.glow-b.darker(0.22);
+        opacity: (0.50 + 0.40 * Math.sin(root.turn(2.2s + 2s * root.r1, root.r3))) * root.a;
+        transform-rotation: root.turn(18s + 10s * root.r2, 0);
+    }
+    if root.kind == 2: Rectangle {
+        border-radius: root.size / 2;
+        border-width: 1.2px;
+        border-color: AppTheme.accent.mix(AppTheme.glow-a, 0.4).with-alpha(0.62 * root.a);
+        background: AppTheme.glow-a.with-alpha(0.20 * root.a);
+        Rectangle {
+            x: parent.width * 0.24;
+            y: parent.height * 0.20;
+            width: parent.width * 0.22;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: #ffffff.with-alpha(0.75 * root.a);
+        }
+    }
+}
+
+component Hearts inherits Field {
+    for i in Math.round(26 * root.density): Floaty { n: i; ww: root.ww; wh: root.wh; k: root.k; }
+}
+
+// Valley
+
+// A distant bird: two wings flapping around a point.
+component Bird inherits Rectangle {
+    in property <angle> flap;
+    in property <length> span: 7px;
+    in property <color> ink;
+    width: 0px;
+    height: 0px;
+    for side in [-1, 1]: Rectangle {
+        x: side * root.span / 2 * Math.cos(root.flap) - self.width / 2;
+        y: -root.span / 2 * Math.sin(root.flap) - self.height / 2;
+        width: root.span;
+        height: Math.max(1px, root.span * 0.17);
+        border-radius: self.height / 2;
+        transform-rotation: -side * root.flap;
+        background: root.ink;
+    }
+}
+
+// Evergreen theme: a valley at dusk. The landscape is an SVG per plane, generated
+// by tools/make_valley.py together with ValleyData (star and water-glint
+// positions), so the animated parts line up with the drawing. Animated on top:
+// stars, water glints, mist, birds, fireflies.
+component Valley inherits Field {
+    in property <string> plane;     // canvas | sheet | lyrics
+    // Opacity of the animated parts for this plane.
+    property <float> o: (root.plane == "canvas" ? 1.0 : (root.plane == "lyrics" ? 0.85 : 0.62)) * AppTheme.scene-strength;
+    // On-screen landscape height: fills the window height (or width if very
+    // wide), anchored bottom left.
+    property <length> s: Math.max(root.wh, root.ww / ValleyData.aspect);
+    property <length> top: root.wh - root.s;
+    // Rasterize the SVG at 160px steps and scale, so resizing doesn't
+    // re-rasterize it at every pixel.
+    property <length> raster: Math.ceil(root.s / 160px) * 160px;
+    property <float> fit: root.s / root.raster;
+    // On the canvas, the opaque sheet covers all but the sidebar and player;
+    // elements behind it are hidden (see seen()) to save work.
+    in property <length> cover-x: 100000px;
+    in property <length> cover-bottom: 0px;
+    pure function seen(x: length, y: length) -> bool {
+        return x < root.ww + 8px && !(x > root.cover-x + 8px && y < root.cover-bottom - 8px);
+    }
+
+    Image {
+        x: root.s * ValleyData.aspect / 2 - self.width / 2;
+        y: root.wh - root.s / 2 - self.height / 2;
+        width: root.raster * ValleyData.aspect;
+        height: root.raster;
+        source: root.plane == "sheet" ? @image-url("scenes/valley_sheet.svg")
+            : (root.plane == "lyrics" ? @image-url("scenes/valley_lyrics.svg") : @image-url("scenes/valley_canvas.svg"));
+        transform-scale-x: root.fit;
+        transform-scale-y: root.fit;
+        opacity: AppTheme.scene-strength;
+    }
+
+    // Pulsing daylight glow behind the mountain pass.
+    Rectangle {
+        property <length> size: root.s * 1.25;
+        x: ValleyData.glow-x * root.s - self.size / 2;
+        y: root.top + 0.53 * root.s - self.size / 2;
+        width: self.size;
+        height: self.size;
+        transform-scale-y: 0.34;
+        background: @radial-gradient(circle, #ffd9a6.with-alpha(root.o * (0.040 + 0.035 * Math.sin(root.turn(13s, 0)))) 0%, #ffd9a6.with-alpha(0) 70%);
+    }
+
+    for star[i] in ValleyData.stars: Rectangle {
+        property <float> r: Math.mod(i * 0.618034 + 0.3, 1);
+        property <length> size: (0.9px + 1.3px * star.s) * Math.max(1, root.s / 1100px);
+        x: star.x * root.s - self.size / 2;
+        y: root.top + star.y * root.s - self.size / 2;
+        width: self.size;
+        height: self.size;
+        // No border-radius: invisible at this size and costly every frame.
+        visible: root.seen(self.x, self.y);
+        background: #f2f7ff.with-alpha(root.o * (0.24 + 0.56 * star.s)
+            * (0.55 + 0.45 * Math.sin(root.turn(2.4s + 4.6s * self.r, self.r * 7))));
+    }
+
+    ShootingStar { ww: root.ww; wh: root.wh; k: root.o; every: 41s; sky: 0.16; }
+
+    // Occasional flock of backlit birds.
+    Rectangle {
+        property <duration> every: 57s;
+        property <float> lap: Math.floor(SceneClock.now / self.every);
+        property <float> p: Math.mod(SceneClock.now, self.every) / 34s;
+        property <length> fx: -0.12 * root.s + self.p * (root.ww + 0.24 * root.s);
+        property <length> fy: root.top + (0.41 + 0.07 * Math.mod(self.lap * 0.618034 + 0.4, 1) - 0.04 * self.p) * root.s;
+        property <float> unit: root.s / 900px;
+        visible: self.p < 1;
+        for b in [
+            { x: 0, y: 0, f: 0.00 },
+            { x: -21, y: 9, f: 0.31 },
+            { x: -39, y: -8, f: 0.57 },
+            { x: -62, y: 15, f: 0.82 },
+            { x: -83, y: 1, f: 0.16 },
+            { x: -31, y: 27, f: 0.66 },
+            { x: -108, y: 20, f: 0.44 },
+        ]: Bird {
+            x: parent.fx + b.x * parent.unit * 1px;
+            y: parent.fy + (b.y * parent.unit + 2.5 * Math.sin(root.turn(3.1s, b.f))) * 1px;
+            span: 6.5px * parent.unit;
+            flap: 10deg + 30deg * Math.sin(root.turn(0.64s, b.f));
+            ink: #0a1b1f.with-alpha(0.8 * root.o);
+        }
+    }
+
+    // Water glints: short light streaks where the water is visible.
+    for glint[i] in ValleyData.glints: Rectangle {
+        property <float> r: Math.mod(i * 0.754878 + 0.1, 1);
+        property <float> spark: Math.pow(Math.max(0, Math.sin(root.turn(2.2s + 3.6s * self.r, self.r * 5))), 3);
+        property <length> at: glint.x * root.s;
+        x: self.at - self.width / 2;
+        y: root.top + glint.y * root.s;
+        width: glint.w * root.s * (0.6 + 0.6 * self.spark);
+        height: Math.max(1px, root.s * 0.0015);
+        visible: root.seen(self.at, self.y);
+        background: (glint.warm > 0.3 ? #ffe9c4 : #dff3ea).with-alpha(root.o * (0.06 + 0.62 * self.spark) * (0.55 + 0.45 * glint.warm));
+    }
+
+    // Mist over the river.
+    for band in [
+        { y: 0.668, every: 151s, shift: 0.00, a: 0.105, w: 1.10 },
+        { y: 0.735, every: 197s, shift: 0.37, a: 0.090, w: 1.45 },
+        { y: 0.810, every: 241s, shift: 0.71, a: 0.080, w: 1.75 },
+    ]: Rectangle {
+        property <length> size: root.s * band.w;
+        x: root.s * (1.0 + 0.55 * Math.sin(root.turn(band.every, band.shift))) - self.size / 2;
+        y: root.top + band.y * root.s - self.size / 2;
+        width: self.size;
+        height: self.size;
+        transform-scale-y: 0.05;
+        background: @radial-gradient(circle, #dbeadf.with-alpha(band.a * root.o) 0%, #dbeadf.with-alpha(band.a * root.o * 0.5) 38%, #dbeadf.with-alpha(0) 70%);
+    }
+
+    // Fireflies on the bank, in the foreground.
+    for i in Math.round(13 * root.density): Firefly { n: i; salt: 5; ww: root.ww; wh: root.wh; k: root.o; top: 0.66; span: 0.22; }
+}
+
+// Thumbnail
+
+// Static hint of a scene on a theme thumbnail in Settings, in that theme's colors.
+export component SceneHint inherits Rectangle {
+    in property <string> scene;
+    in property <color> accent;
+    in property <color> ink;
+
+    if root.scene == "aurora": Rectangle {
+        for i in 5: Rectangle {
+            property <length> s: root.height * 0.62;
+            x: root.width * (0.12 + i * 0.19) - self.s / 2;
+            y: root.height * (0.16 + 0.07 * Math.sin(i * 115deg)) - self.s / 2;
+            width: self.s;
+            height: self.s;
+            transform-scale-x: 0.5;
+            background: @radial-gradient(circle, root.accent.with-alpha(0.50) 0%, root.accent.with-alpha(0.16) 36%, root.accent.with-alpha(0) 70%);
+        }
+    }
+
+    for i in root.scene == "" ? 0 : (root.scene == "rain" ? 13 : (root.scene == "aurora" ? 7 : 10)): dot := Rectangle {
+        property <float> r1: Math.mod(i * 0.618034 + 0.27, 1);
+        property <float> r2: Math.mod(i * 0.754878 + 0.41, 1);
+        property <float> r3: Math.mod(i * 0.569840 + 0.63, 1);
+        x: self.r1 * root.width;
+        y: self.r2 * root.height;
+        width: 0px;
+        height: 0px;
+
+        if root.scene == "snow" || root.scene == "aurora": Rectangle {
+            width: root.scene == "aurora" ? 1.4px : 1.6px + 2px * parent.r3;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.ink.with-alpha(0.45 + 0.45 * parent.r1);
+        }
+        if root.scene == "petals": Rectangle {
+            width: 5px + 3px * parent.r3;
+            height: self.width * 0.76;
+            border-top-left-radius: self.width;
+            border-bottom-right-radius: self.width;
+            transform-rotation: parent.r2 * 360deg;
+            background: root.accent.with-alpha(0.45 + 0.35 * parent.r1);
+        }
+        if root.scene == "fireflies": Rectangle {
+            width: 16px;
+            height: 16px;
+            background: @radial-gradient(circle, root.accent.with-alpha(0.25 + 0.30 * parent.r3) 0%, root.accent.with-alpha(0) 70%);
+            Rectangle { width: 2.2px; height: 2.2px; border-radius: 1.1px; background: root.accent.with-alpha(0.55 + 0.45 * dot.r3); }
+        }
+        if root.scene == "rain": Rectangle {
+            width: 1px;
+            height: 7px + 4px * parent.r3;
+            transform-rotation: 11deg;
+            background: root.ink.with-alpha(0.20 + 0.25 * parent.r1);
+        }
+        if root.scene == "hearts": Rectangle {
+            if Math.mod(i, 3) != 2: Image {
+                source: Math.mod(i, 3) == 0 ? @image-url("icons/heart.svg") : @image-url("icons/sparkle.svg");
+                width: 7px + 4px * dot.r3;
+                height: self.width;
+                colorize: root.accent;
+                opacity: 0.40 + 0.35 * dot.r1;
+            }
+            if Math.mod(i, 3) == 2: Rectangle {
+                width: 5px + 6px * dot.r3;
+                height: self.width;
+                border-radius: self.width / 2;
+                border-width: 1px;
+                border-color: root.accent.with-alpha(0.5);
+            }
+        }
+    }
+}
+
+// Scene
+
+// The current theme's scene, viewed through a viewport at (origin-x, origin-y)
+// in the world. The parent clips; the scene takes no input.
+export component Scene inherits Rectangle {
+    in property <length> world-width;
+    in property <length> world-height;
+    in property <length> origin-x: 0px;
+    in property <length> origin-y: 0px;
+    // 1 on the canvas, lower under the page content.
+    in property <float> strength: 1;
+    // canvas, sheet (under the page content) or lyrics.
+    in property <string> plane: "canvas";
+    // Canvas only: left and bottom edges of the opaque sheet.
+    in property <length> cover-x: 100000px;
+    in property <length> cover-bottom: 0px;
+    property <float> k: root.strength * AppTheme.scene-strength;
+
+    Rectangle {
+        x: -root.origin-x;
+        y: -root.origin-y;
+        width: root.world-width;
+        height: root.world-height;
+
+        if AppTheme.scene == "snow": Snow { ww: root.world-width; wh: root.world-height; k: root.k; }
+        if AppTheme.scene == "aurora": Aurora { ww: root.world-width; wh: root.world-height; k: root.k; }
+        if AppTheme.scene == "petals": Petals { ww: root.world-width; wh: root.world-height; k: root.k; }
+        if AppTheme.scene == "fireflies": Fireflies { ww: root.world-width; wh: root.world-height; k: root.k; }
+        if AppTheme.scene == "rain": Rain { ww: root.world-width; wh: root.world-height; k: root.k; }
+        if AppTheme.scene == "hearts": Hearts { ww: root.world-width; wh: root.world-height; k: root.k; }
+        if AppTheme.scene == "valley": Valley {
+            ww: root.world-width;
+            wh: root.world-height;
+            k: root.k;
+            plane: root.plane;
+            cover-x: root.cover-x;
+            cover-bottom: root.cover-bottom;
+        }
+    }
+
+    // Under the content, fade the valley sky into the sheet color at the top,
+    // where the toolbar turns opaque.
+    if AppTheme.scene == "valley" && root.plane != "canvas": Rectangle {
+        y: 0px;
+        height: 136px;
+        opacity: AppTheme.scene-strength;
+        background: @linear-gradient(180deg, AppTheme.sheet 0%, AppTheme.sheet 40%, AppTheme.sheet.with-alpha(0) 100%);
+    }
+}

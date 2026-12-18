@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Spotfox
+GenericName=Music Player
+Comment=Your Spotify library, in a light desktop app
+Exec=spotfox
+Icon=spotfox
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=Spotify;Music;Player;Lyrics;
+StartupWMClass=spotfox

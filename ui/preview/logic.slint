@@ -1,0 +1,144 @@
+// Simulated behaviors for the preview (no backend).
+import { AppState, AppTheme } from "../globals.slint";
+
+export component PreviewLogic {
+    // Same palettes as builtin() in src/theme.rs.
+    public function apply-theme(name: string) {
+        AppTheme.scene = "";
+        AppTheme.scene-strength = 1;
+        if name == "Evergreen" {
+            AppTheme.dark = true; AppTheme.sidebar = #0a1317; AppTheme.bg = #0e1a1e; AppTheme.surface = #17282c; AppTheme.surface-hover = #213539;
+            AppTheme.text = #eef4f0; AppTheme.text-muted = #a9bcb6; AppTheme.accent = #f3c58f; AppTheme.accent-text = #2b1a06; AppTheme.border = #1a2c30;
+            AppTheme.glow-a = #2c5a57; AppTheme.glow-b = #f0a877; AppTheme.glow-strength = 0.0; AppTheme.scene = "valley";
+        } else if name == "Frost" {
+            AppTheme.dark = true; AppTheme.sidebar = #090f1a; AppTheme.bg = #0f1826; AppTheme.surface = #1a2638; AppTheme.surface-hover = #243349;
+            AppTheme.text = #eaf1fa; AppTheme.text-muted = #8c9bb3; AppTheme.accent = #a5d4ff; AppTheme.accent-text = #071624; AppTheme.border = #1c2a3f;
+            AppTheme.glow-a = #2c4f86; AppTheme.glow-b = #3a4a6a; AppTheme.glow-strength = 0.30; AppTheme.scene = "snow";
+        } else if name == "Aurora" {
+            AppTheme.dark = true; AppTheme.sidebar = #060a12; AppTheme.bg = #0b111c; AppTheme.surface = #151e2d; AppTheme.surface-hover = #1e293c;
+            AppTheme.text = #e6f0f2; AppTheme.text-muted = #8296a6; AppTheme.accent = #6df2c2; AppTheme.accent-text = #04231a; AppTheme.border = #172232;
+            AppTheme.glow-a = #1d6b5c; AppTheme.glow-b = #8a6bff; AppTheme.glow-strength = 0.18; AppTheme.scene = "aurora";
+        } else if name == "Sakura" {
+            AppTheme.dark = false; AppTheme.sidebar = #f7e6e8; AppTheme.bg = #fffafa; AppTheme.surface = #ffffff; AppTheme.surface-hover = #fbecee;
+            AppTheme.text = #3b2530; AppTheme.text-muted = #98737f; AppTheme.accent = #e2557f; AppTheme.accent-text = #ffffff; AppTheme.border = #f1d9dd;
+            AppTheme.glow-a = #f9b9c9; AppTheme.glow-b = #f7d7b5; AppTheme.glow-strength = 0.40; AppTheme.scene = "petals";
+        } else if name == "Mint" {
+            AppTheme.dark = false; AppTheme.sidebar = #dff3ea; AppTheme.bg = #f6fcf9; AppTheme.surface = #ffffff; AppTheme.surface-hover = #e7f6ef;
+            AppTheme.text = #16302a; AppTheme.text-muted = #5f7d74; AppTheme.accent = #0c8f6a; AppTheme.accent-text = #ffffff; AppTheme.border = #cfe8dc;
+            AppTheme.glow-a = #a8e6cf; AppTheme.glow-b = #cdeedd; AppTheme.glow-strength = 0.35;
+        } else if name == "Rainfall" {
+            AppTheme.dark = true; AppTheme.sidebar = #090c12; AppTheme.bg = #10141c; AppTheme.surface = #1b212d; AppTheme.surface-hover = #252d3c;
+            AppTheme.text = #e8ecf3; AppTheme.text-muted = #8a93a5; AppTheme.accent = #ffb469; AppTheme.accent-text = #241303; AppTheme.border = #1b2230;
+            AppTheme.glow-a = #3a8fb0; AppTheme.glow-b = #c0506a; AppTheme.glow-strength = 0.0; AppTheme.scene = "rain";
+        } else if name == "Bubblegum" {
+            AppTheme.dark = false; AppTheme.sidebar = #efe6fb; AppTheme.bg = #fdfaff; AppTheme.surface = #ffffff; AppTheme.surface-hover = #f5eefc;
+            AppTheme.text = #3a2a4d; AppTheme.text-muted = #8d7aa3; AppTheme.accent = #ff6aa9; AppTheme.accent-text = #ffffff; AppTheme.border = #e8dcf6;
+            AppTheme.glow-a = #ffc2dd; AppTheme.glow-b = #b9ecdf; AppTheme.glow-strength = 0.50; AppTheme.scene = "hearts";
+        } else if name == "Light" {
+            AppTheme.dark = false; AppTheme.sidebar = #ececef; AppTheme.bg = #ffffff; AppTheme.surface = #ffffff; AppTheme.surface-hover = #f1f1f3;
+            AppTheme.text = #1c1c1e; AppTheme.text-muted = #77777e; AppTheme.accent = #0b6bf2; AppTheme.accent-text = #ffffff; AppTheme.border = #e3e3e7;
+            AppTheme.glow-a = #d4d4d8; AppTheme.glow-b = #e4e4e7; AppTheme.glow-strength = 0.0;
+        } else if name == "Harbor" {
+            AppTheme.dark = true; AppTheme.sidebar = #070a13; AppTheme.bg = #0e1322; AppTheme.surface = #1a2136; AppTheme.surface-hover = #252e49;
+            AppTheme.text = #e9ecf6; AppTheme.text-muted = #8d96b4; AppTheme.accent = #f5b759; AppTheme.accent-text = #1c1304; AppTheme.border = #1f2740;
+            AppTheme.glow-a = #1b3a78; AppTheme.glow-b = #5a3a12; AppTheme.glow-strength = 0.35;
+        } else if name == "Reef" {
+            AppTheme.dark = true; AppTheme.sidebar = #051214; AppTheme.bg = #0a1c1f; AppTheme.surface = #132b2f; AppTheme.surface-hover = #1c3a3f;
+            AppTheme.text = #e1f0ee; AppTheme.text-muted = #7fa09d; AppTheme.accent = #ff8e72; AppTheme.accent-text = #2a0d05; AppTheme.border = #183135;
+            AppTheme.glow-a = #0e5a5f; AppTheme.glow-b = #5c2a20; AppTheme.glow-strength = 0.35;
+        } else if name == "Nocturne" {
+            AppTheme.dark = true; AppTheme.sidebar = #0c0812; AppTheme.bg = #150e1e; AppTheme.surface = #221830; AppTheme.surface-hover = #2e2140;
+            AppTheme.text = #efe8f7; AppTheme.text-muted = #9a8cae; AppTheme.accent = #bfe58a; AppTheme.accent-text = #162008; AppTheme.border = #281c38;
+            AppTheme.glow-a = #4a2478; AppTheme.glow-b = #23402e; AppTheme.glow-strength = 0.35;
+        } else if name == "Noir" {
+            AppTheme.dark = true; AppTheme.sidebar = #000000; AppTheme.bg = #0b0b0b; AppTheme.surface = #181818; AppTheme.surface-hover = #232323;
+            AppTheme.text = #f7f5f2; AppTheme.text-muted = #8f8c88; AppTheme.accent = #ff5a3c; AppTheme.accent-text = #ffffff; AppTheme.border = #1f1f1f;
+            AppTheme.glow-a = #000000; AppTheme.glow-b = #000000; AppTheme.glow-strength = 0.0;
+        } else if name == "Paper" {
+            AppTheme.dark = false; AppTheme.sidebar = #e9e0cd; AppTheme.bg = #f8f2e3; AppTheme.surface = #fffbf2; AppTheme.surface-hover = #efe6d2;
+            AppTheme.text = #2a251d; AppTheme.text-muted = #7c725f; AppTheme.accent = #b8432c; AppTheme.accent-text = #ffffff; AppTheme.border = #ddd2bb;
+            AppTheme.glow-a = #e6cf9f; AppTheme.glow-b = #d9c8a8; AppTheme.glow-strength = 0.25;
+        } else if name == "Blossom" {
+            AppTheme.dark = false; AppTheme.sidebar = #f1dcdf; AppTheme.bg = #fdf4f4; AppTheme.surface = #ffffff; AppTheme.surface-hover = #f6e4e6;
+            AppTheme.text = #36212a; AppTheme.text-muted = #8a6973; AppTheme.accent = #d2356f; AppTheme.accent-text = #ffffff; AppTheme.border = #ecd3d7;
+            AppTheme.glow-a = #f5b8c6; AppTheme.glow-b = #f2cdb0; AppTheme.glow-strength = 0.35;
+        } else {
+            AppTheme.dark = true; AppTheme.sidebar = #0b0c10; AppTheme.bg = #111217; AppTheme.surface = #1b1d24; AppTheme.surface-hover = #24272f;
+            AppTheme.text = #f2f3f6; AppTheme.text-muted = #a3a9b5; AppTheme.accent = #8b9bff; AppTheme.accent-text = #0d1020; AppTheme.border = #1d2027;
+            AppTheme.glow-a = #6d6d75; AppTheme.glow-b = #4a4a52; AppTheme.glow-strength = 0.0;
+        }
+    }
+
+    // The theme picked in Settings applies immediately.
+    property <string> theme: AppState.current-theme;
+    changed theme => { root.apply-theme(root.theme); }
+
+    // Adjust the collection header depending on what was opened.
+    property <int> seq: AppState.nav-seq;
+    changed seq => {
+        if AppState.active-id == "liked" {
+            AppState.coll-kind = "Playlist";
+            AppState.coll-title = "Liked Songs";
+            AppState.coll-owned = false;
+            AppState.coll-can-save = false;
+            AppState.coll-subtitle = "";
+            AppState.coll-meta = "1,284 songs, 78 hr 42 min";
+            AppState.coll-liked-tile = true;
+            AppState.coll-color = #4a3c9e;
+            AppState.coll-show-album = true;
+            AppState.coll-show-cover = true;
+        } else if AppState.active-id == "p1" || AppState.active-id == "" {
+            AppState.coll-kind = "Playlist";
+            AppState.coll-title = "Electric Nights";
+            AppState.coll-subtitle = "Synths, neon and straight lines for driving after midnight.";
+            AppState.coll-description = AppState.coll-subtitle;
+            AppState.coll-owned = true;
+            AppState.coll-can-save = false;
+            AppState.coll-meta = "Jordan · 40 songs, 2 hr 39 min";
+            AppState.coll-liked-tile = false;
+            AppState.coll-cover = @image-url("covers/pl-1.jpg");
+            AppState.coll-color = #695e61;
+            AppState.coll-show-album = true;
+            AppState.coll-show-cover = true;
+        } else if AppState.active-id.starts-with("al") {
+            AppState.coll-kind = "Album";
+            AppState.coll-show-plays = true;
+            AppState.coll-title = "Random Access Memories";
+            AppState.coll-owned = false;
+            AppState.coll-can-save = true;
+            AppState.coll-saved = false;
+            AppState.coll-subtitle = "";
+            AppState.coll-meta = "Daft Punk · 2013 · 13 songs, 74 min";
+            AppState.coll-liked-tile = false;
+            AppState.coll-cover = @image-url("covers/al-daft.jpg");
+            AppState.coll-color = #656864;
+            AppState.coll-show-album = false;
+            AppState.coll-show-cover = false;
+        } else {
+            AppState.coll-kind = "Playlist";
+            AppState.coll-title = "Slow Mornings";
+            AppState.coll-subtitle = "Gentle songs to start the day.";
+            AppState.coll-description = AppState.coll-subtitle;
+            AppState.coll-owned = false;
+            AppState.coll-can-save = true;
+            AppState.coll-saved = true;
+            AppState.coll-meta = "Jordan · 40 songs, 2 hr 12 min";
+            AppState.coll-liked-tile = false;
+            AppState.coll-cover = @image-url("covers/pl-2.jpg");
+            AppState.coll-color = #695c4f;
+            AppState.coll-show-album = true;
+            AppState.coll-show-cover = true;
+        }
+    }
+
+    // Hide the toast after a few seconds.
+    Timer {
+        interval: 2500ms;
+        running: AppState.toast-visible;
+        triggered => { AppState.toast-visible = false; }
+    }
+
+    init => {
+        root.apply-theme(AppState.current-theme);
+    }
+}

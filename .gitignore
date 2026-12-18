@@ -1,0 +1,12 @@
+# Build output
+/target
+/dist
+
+# Logs
+*.log
+
+# Local tool settings
+/.claude
+
+# Source archives published on the site (made from git, see site/source.html)
+/site/source/
